@@ -174,23 +174,31 @@ public sealed partial class WebSession
         return null;
     }
 
-    public void SetBaseUserEnabled(string login, bool on)
+    private const string NeedApplyAll = "Нужно право «Применить» на всё.";
+    private static string Gone(string login) => $"{login}: уже нет в списке (изменили в другом окне).";
+
+    /// <summary>null — сделано (или уже так); иначе текст для окна.</summary>
+    public string? SetBaseUserEnabled(string login, bool on)
     {
-        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: изменить")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: изменить")) return NeedApplyAll;
         var users = _store.LoadBaseUsers();
-        if (users.FirstOrDefault(u => u.Login == login) is not { } u || u.Enabled == on) return;
+        if (users.FirstOrDefault(u => u.Login == login) is not { } u) return Gone(login);
+        if (u.Enabled == on) return null;
         u.Enabled = on;
         _store.SaveBaseUsers(users);
         _audit.Write(Who, "базовые пользователи: " + (on ? "включён" : "выключен"), login);
+        return null;
     }
 
-    public void DeleteBaseUser(string login)
+    /// <summary>null — убран; иначе текст для окна.</summary>
+    public string? DeleteBaseUser(string login)
     {
-        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: убрать")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: убрать")) return NeedApplyAll;
         var users = _store.LoadBaseUsers();
-        if (users.RemoveAll(u => u.Login == login) == 0) return;
+        if (users.RemoveAll(u => u.Login == login) == 0) return Gone(login);
         _store.SaveBaseUsers(users);
         _audit.Write(Who, "базовые пользователи: убран из списка", login + " (на хостах учётка не тронута)");
+        return null;
     }
 
     /// <summary>Учётки с ключом или sudo с хоста (пароли не читаются) — право Dry-run на хост.</summary>
@@ -239,9 +247,9 @@ public sealed partial class WebSession
     }
 
     /// <summary>Добавить найденные в список: новых — как есть, существующим — sudo «или» и новые ключи.</summary>
-    public void ImportBaseUsers(IEnumerable<UserProvisioning.HostUserCandidate> chosen, string from)
+    public string? ImportBaseUsers(IEnumerable<UserProvisioning.HostUserCandidate> chosen, string from)
     {
-        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: добавить")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: добавить")) return NeedApplyAll;
         var users = _store.LoadBaseUsers();
         var names = new List<string>();
         foreach (var c in chosen)
@@ -256,9 +264,10 @@ public sealed partial class WebSession
             }
             names.Add(c.Login);
         }
-        if (names.Count == 0) return;
+        if (names.Count == 0) return "Ничего не отмечено.";
         _store.SaveBaseUsers(users);
         _audit.Write(Who, "базовые пользователи: импорт", $"{from}: {string.Join(", ", names)}");
+        return null;
     }
 
     /// <summary>«Применить» базовых пользователей на отмеченные хосты — тем же кодом, что «Добавить пользователя». Ничего не удаляется.</summary>

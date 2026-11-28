@@ -6,7 +6,7 @@
 - **Ресурсы:** 2 vCPU, 4 ГБ ОЗУ, 20 ГБ диска плюс место под записи сеансов (по умолчанию до 20 ГБ, задаётся в ⚙).
 - **Сеть при установке:**
   - репозитории ОС и EPEL — оттуда nginx, sqlite, openldap, guacd, podman;
-  - для вкладки Browser — доступ к зеркалу Alpine: образ Chromium (~800 МБ) собирается на сервере; без сети — `podman load -i <образ.tar>`;
+  - для вкладки Browser — доступ к зеркалу Alpine: образ Chromium (~800 МБ) собирается на сервере; без сети — `linuxops-web browser-image save FILE.tar` на машине с интернетом и `browser-image load FILE.tar` на сервере (или файл `/var/lib/linuxops-web/linuxops-browser.tar` до установки — загрузится сам);
   - OpenH264 и PowerShell 7 лежат в архиве релиза, их интернет не нужен.
 - **Сеть при работе:**
   - SSH (22) и RDP (3389) до управляемых хостов;

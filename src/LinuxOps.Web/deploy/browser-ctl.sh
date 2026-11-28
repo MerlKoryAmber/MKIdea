@@ -58,8 +58,7 @@ _write_policies() { # DIR PAC_BASE64
   # Chromium с ним зависает. file:// — запрещён; настройки, история, загрузки, DevTools, инкогнито — выключены
   jq -n --arg pac "data:application/x-ns-proxy-autoconfig;base64,$pac" '{
     "ProxySettings": {"ProxyMode": "pac_script", "ProxyPacUrl": $pac},
-    "URLBlocklist": ["file://*", "chrome://settings", "chrome://history", "chrome://downloads", "chrome://extensions",
-                     "chrome://flags", "chrome://policy", "chrome://net-internals", "chrome://inspect", "view-source:*"],
+    "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "devtools://*", "view-source:*", "filesystem:*"],
     "DeveloperToolsAvailability": 2,
     "IncognitoModeAvailability": 1,
     "BrowserGuestModeEnabled": false,

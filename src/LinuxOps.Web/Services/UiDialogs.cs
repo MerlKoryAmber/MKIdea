@@ -50,6 +50,17 @@ public sealed class UiDialogs
         }
     }
 
+    // окна-формы своей вкладки: при уходе на другую вкладку закрываются как «Отмена».
+    // Вопросы запуска (ключ хоста, пароль, параметры, подтверждения) не трогаем — их ждёт идущий план.
+    private static readonly HashSet<string> TabForms = ["access", "baseusers", "adduser", "action", "host", "winhost", "folder"];
+
+    /// <summary>Сменили вкладку — закрыть открытые формы вкладки (результат null, как «Отмена»).</summary>
+    public void CancelTabForms()
+    {
+        foreach (var d in _stack.Where(d => TabForms.Contains(d.Kind)).ToList())
+            d.Result.TrySetResult(null);
+    }
+
     /// <summary>Окно поменяло свой заголовок — перерисовать рамку.</summary>
     public void Touch() => Changed?.Invoke();
 

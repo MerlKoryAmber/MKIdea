@@ -182,7 +182,7 @@
         Back();
     }
 
-    private void Enable(BaseUserView u, bool on) { S.SetBaseUserEnabled(u.Login, on); Reload(); }
+    private void Enable(BaseUserView u, bool on) { _error = S.SetBaseUserEnabled(u.Login, on) ?? ""; Reload(); }
 
     // подтверждение — внутри окна: второе окно поверх пересоздало бы это (DialogHost показывает только верхнее)
     private string? _askDelete;
@@ -191,7 +191,7 @@
 
     private void DeleteYes()
     {
-        if (_askDelete is { } login) S.DeleteBaseUser(login);
+        if (_askDelete is { } login) _error = S.DeleteBaseUser(login) ?? "";
         _askDelete = null;
         Reload();
     }
@@ -248,7 +248,8 @@
 
     private void ImportAdd()
     {
-        S.ImportBaseUsers(_rows.Where(r => r.Selected).Select(r => r.C), _importFromHost ? "с хоста " + (S.LinuxHosts.FirstOrDefault(h => h.Id == _importHost)?.Config.Title ?? "") : "из аудита");
+        var err = S.ImportBaseUsers(_rows.Where(r => r.Selected).Select(r => r.C), _importFromHost ? "с хоста " + (S.LinuxHosts.FirstOrDefault(h => h.Id == _importHost)?.Config.Title ?? "") : "из аудита");
+        if (err is not null) { _error = err; return; }
         Back();
     }
 

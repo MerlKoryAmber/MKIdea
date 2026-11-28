@@ -220,7 +220,7 @@ Usage: linuxops-web [command]   (no command = menu)
   update [--version V | --file F | --force]   rollback   uninstall   purge
   git-token   cert [show|local|pem|pfx|csr|signed]   admin [status|password|generate|totp-reset|enable|disable|lab-on|lab-off]
   status   start   stop   restart   logs [service|audit|nginx|guacd]
-  backup   restore [STAMP]   url   browser-image   help
+  backup   restore [STAMP]   url   browser-image [build|save FILE|load FILE]   help
 EOF
 }
 
@@ -292,7 +292,12 @@ case "${1:-}" in
   backup) cmd_backup ;;
   restore) shift; cmd_restore "${1:-}" ;;
   url) cmd_url ;;
-  browser-image) browser_image_build "$(readlink -f "$CURRENT_LINK" 2>/dev/null || echo "$CURRENT_LINK")" ;;
+  browser-image) shift; need_root; case "${1:-build}" in
+    build) browser_image_build "$(readlink -f "$CURRENT_LINK" 2>/dev/null || echo "$CURRENT_LINK")" ;;
+    save) browser_image_save "${2:-}" ;;
+    load) browser_image_load "${2:-}" ;;
+    *) die "browser-image: build | save FILE.tar | load FILE.tar" ;;
+  esac ;;
   help|-h|--help) cmd_help ;;
   *) echo "Unknown command: $1"; cmd_help; exit 1 ;;
 esac

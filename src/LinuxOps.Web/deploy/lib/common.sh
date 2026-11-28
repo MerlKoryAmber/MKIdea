@@ -573,16 +573,56 @@ browser_remove_units() {
   fi
 }
 
+# Образ браузера файлом — для сервера без доступа к зеркалу Alpine:
+#   на машине с интернетом: linuxops-web browser-image save /tmp/linuxops-browser.tar
+#   на сервере:             linuxops-web browser-image load /tmp/linuxops-browser.tar
+# Файл $BROWSER_IMAGE_TAR (если лежит) установка и обновление загружают сами вместо сборки.
+BROWSER_IMAGE=localhost/linuxops-browser:1
+BROWSER_IMAGE_TAR="$DATA_DIR/linuxops-browser.tar"
+
+browser_image_save() {
+  local out="${1:-}"
+  [[ -n $out ]] || die "usage: linuxops-web browser-image save FILE.tar"
+  have_cmd podman || die "podman required"
+  podman image exists "$BROWSER_IMAGE" 2>/dev/null || die "no image $BROWSER_IMAGE here — build it first: linuxops-web browser-image"
+  rm -f "$out"
+  podman save -o "$out" "$BROWSER_IMAGE" || die "podman save failed"
+  sha256sum "$out" | awk '{print $1}' >"$out.sha256"
+  log "saved $BROWSER_IMAGE → $out ($(du -h "$out" | cut -f1)), sha256 in $out.sha256"
+}
+
+browser_image_load() {
+  local f="${1:-}"
+  [[ -n $f && -f $f ]] || die "usage: linuxops-web browser-image load FILE.tar"
+  have_cmd podman || die "podman required"
+  if [[ -f $f.sha256 ]]; then
+    [[ "$(sha256sum "$f" | awk '{print $1}')" == "$(tr -d ' \n' <"$f.sha256")" ]] || die "checksum mismatch: $f"
+    log "checksum OK"
+  else
+    warn "no $f.sha256 — checksum not verified"
+  fi
+  podman load -i "$f" || die "podman load failed"
+  # в архиве должен быть именно наш образ: помощник root запускает только его
+  podman image exists "$BROWSER_IMAGE" 2>/dev/null || die "archive has no $BROWSER_IMAGE (use a file made by: linuxops-web browser-image save)"
+  log "image ready: $BROWSER_IMAGE"
+}
+
 browser_image_build() {
   local dir="${1:-$CURRENT_LINK}"
   [[ -f $dir/deploy/browser/Containerfile ]] || { warn "no browser Containerfile"; return 1; }
   have_cmd podman || { warn "podman not installed — Browser tab will not start containers"; return 1; }
+  # образ файлом рядом с данными — без сети
+  if [[ -f $BROWSER_IMAGE_TAR ]]; then
+    log "loading browser image from $BROWSER_IMAGE_TAR"
+    ( browser_image_load "$BROWSER_IMAGE_TAR" ) && return 0
+    warn "loading $BROWSER_IMAGE_TAR failed — trying to build"
+  fi
   log "building browser image (Alpine Chromium + Xvfb + x11vnc)…"
   if bash "$dir/deploy/browser-ctl.sh" build-image; then
     log "browser image ready"
     return 0
   fi
-  warn "browser image build failed (need network for Alpine packages, or: podman load -i <image.tar>)"
+  warn "browser image build failed: needs the Alpine mirror. Offline: on a machine with internet run 'linuxops-web browser-image save FILE.tar', copy FILE.tar (+ .sha256) here and run 'linuxops-web browser-image load FILE.tar' (or put it as $BROWSER_IMAGE_TAR before install/update)"
   return 1
 }
 

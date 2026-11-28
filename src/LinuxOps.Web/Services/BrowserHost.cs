@@ -155,6 +155,22 @@ public sealed class BrowserHost(ILogger<BrowserHost> log) : IHostedService
     {
         try { _orphanCts?.Cancel(); } catch (ObjectDisposedException) { }
         _orphanCts?.Dispose();
+        // служба останавливается — убрать контейнеры сейчас, а не при следующем старте. Ответа не ждём:
+        // запрос обработает помощник root (path-юнит) и без службы
+        if (OperatingSystem.IsLinux() && !_byTicket.IsEmpty)
+        {
+            try
+            {
+                var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
+                var queue = QueueDir();
+                Directory.CreateDirectory(queue);
+                var reqPath = Path.Combine(queue, id + ".req");
+                File.WriteAllText(reqPath + ".tmp", JsonSerializer.Serialize(new Dictionary<string, object?> { ["op"] = "cleanup", ["id"] = id }, JsonOpts));
+                File.Move(reqPath + ".tmp", reqPath, overwrite: true);
+                log.LogInformation("браузер: остановка службы — контейнеров {N}, запрошена очистка", _byTicket.Count);
+            }
+            catch (Exception ex) { log.LogWarning(ex, "браузер: очистка при остановке службы"); }
+        }
         return Task.CompletedTask;
     }
 
