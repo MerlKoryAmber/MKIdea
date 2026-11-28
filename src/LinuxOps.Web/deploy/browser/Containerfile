@@ -1,0 +1,26 @@
+# Образ сеанса Browser: Xvfb + x11vnc + Chromium (kiosk). Собирается на сервере при install/update.
+# База — Alpine из репозиториев ОС/зеркала; внешний реестр приложений не нужен (нужен доступ к alpine CDN или зеркалу).
+FROM docker.io/library/alpine:3.20
+
+RUN apk add --no-cache \
+      chromium \
+      xvfb \
+      x11vnc \
+      openbox \
+      ttf-dejavu \
+      font-noto-cjk \
+      dbus \
+      mesa-dri-gallium \
+    && adduser -D -u 1000 -h /home/browser browser \
+    && mkdir -p /etc/chromium/policies/managed /tmp/chrome-profile \
+    && chown -R browser:browser /home/browser /tmp/chrome-profile
+
+COPY entrypoint.sh /entrypoint.sh
+RUN chmod 755 /entrypoint.sh
+
+USER browser
+ENV HOME=/home/browser \
+    DISPLAY=:99 \
+    CHROME_USER_DATA=/tmp/chrome-profile
+
+ENTRYPOINT ["/entrypoint.sh"]

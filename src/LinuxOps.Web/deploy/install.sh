@@ -39,9 +39,17 @@ fi
 if ((GUACD)) && ! rpm -q guacd >/dev/null 2>&1; then
   if ((UPGRADE)); then :; else
     rpm -q epel-release >/dev/null 2>&1 || dnf -y -q install epel-release
-    dnf -y -q install guacd libguac-client-ssh libguac-client-rdp && systemctl enable --now guacd >/dev/null 2>&1 \
+    dnf -y -q install guacd libguac-client-ssh libguac-client-rdp libguac-client-vnc && systemctl enable --now guacd >/dev/null 2>&1 \
       || warn "guacd not installed (EPEL unavailable?) — sessions (Ф3) will not work"
   fi
+fi
+# VNC-клиент guacd для вкладки Browser (если guacd уже был без libguac-client-vnc)
+if ((GUACD)) && rpm -q guacd >/dev/null 2>&1 && ! rpm -q libguac-client-vnc >/dev/null 2>&1; then
+  dnf -y -q install libguac-client-vnc || warn "libguac-client-vnc not installed — Browser tab will not connect"
+fi
+# podman — контейнеры Chromium для Browser
+if ! rpm -q podman >/dev/null 2>&1; then
+  dnf -y -q install podman || warn "podman not installed — Browser tab will not start containers"
 fi
 
 # RDP: FreeRDP 2 в guacd без настоящей OpenH264 не подключается вовсе (в EL10 по умолчанию — заглушка noopenh264).
@@ -100,6 +108,8 @@ fi
 # --- служба ---
 ensure_cli
 activate_release "$DST" || die "service failed to start, see: journalctl -u $UNIT -n 50"
+# образ Browser (нужен интернет к зеркалу Alpine при первой сборке)
+browser_image_build "$DST" || true
 prune_releases
 
 ip=$(server_ips | head -1)

@@ -5,7 +5,8 @@
 - **ОС:** AlmaLinux / RHEL 10 (проверено) или 9, x86_64. Отдельная ВМ — сервис ставит nginx на 80/443 и свою службу.
 - **Ресурсы:** 2 vCPU, 4 ГБ ОЗУ, 20 ГБ диска плюс место под записи сеансов (по умолчанию до 20 ГБ, задаётся в ⚙).
 - **Сеть при установке:**
-  - репозитории ОС и EPEL — оттуда nginx, sqlite, openldap, guacd;
+  - репозитории ОС и EPEL — оттуда nginx, sqlite, openldap, guacd, podman;
+  - для вкладки Browser — доступ к зеркалу Alpine: образ Chromium (~800 МБ) собирается на сервере; без сети — `podman load -i <образ.tar>`;
   - OpenH264 и PowerShell 7 лежат в архиве релиза, их интернет не нужен.
 - **Сеть при работе:**
   - SSH (22) и RDP (3389) до управляемых хостов;
@@ -92,7 +93,7 @@ curl -fsSL https://raw.githubusercontent.com/MerlKoryAmber/MKIdea/feature/linuxo
 | Модули PowerShell (PowerCLI) | `/var/lib/linuxops-web-ps/` |
 | Мастер-ключ и ключ консоли | `/etc/linuxops-web/` |
 | Бэкапы | `/var/backups/linuxops-web/` |
-| Служба | `linuxops-web.service` (+ `nginx`, `guacd`) |
+| Служба | `linuxops-web.service` (+ `nginx`, `guacd`; для Browser — `linuxops-browser.path`, образ `localhost/linuxops-browser:1`) |
 
 Данные и мастер-ключ установка и обновление не трогают никогда. Бэкап содержит мастер-ключ, поэтому с сервера его копировать только в зашифрованном виде.
 
@@ -129,4 +130,5 @@ sudo linuxops-web uninstall | purge            # purge — вместе с да�
 - `sudo linuxops-web status` — служба, nginx, guacd, версия, сертификат, Health.
 - `sudo linuxops-web logs service` — журнал службы; `logs audit` — аудит.
 - RDP не подключается — проверьте, что стоит `openh264` (из комплекта) и что guacd активен.
+- Browser не открывается — `systemctl status linuxops-browser.path`, `podman image exists localhost/linuxops-browser:1` (нет — `sudo linuxops-web browser-image`).
 - Вкладка PowerShell не открывается — `status`: должен быть pwsh; PowerCLI ставится в ⚙ → «PowerShell и PowerCLI».

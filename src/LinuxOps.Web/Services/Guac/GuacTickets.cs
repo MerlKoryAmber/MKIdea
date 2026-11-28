@@ -13,7 +13,7 @@ public sealed class GuacTicket
     public string Id { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
     public required string Login { get; init; }
     public required string Who { get; init; }
-    /// <summary>ssh | rdp</summary>
+    /// <summary>ssh | rdp | vnc</summary>
     public required string Protocol { get; init; }
     public required string HostId { get; init; }
     public required string HostTitle { get; init; }
@@ -23,6 +23,8 @@ public sealed class GuacTicket
     public string? NoRecording { get; set; }
     /// <summary>Просмотр вживую: номер идущего сеанса, к которому подключиться только смотреть (не новый сеанс, не пишется).</summary>
     public string? WatchId { get; init; }
+    /// <summary>Контейнер браузера (podman): удалить при закрытии сеанса.</summary>
+    public string? BrowserContainer { get; set; }
     public DateTime Expires { get; } = DateTime.UtcNow.AddSeconds(60);
 }
 

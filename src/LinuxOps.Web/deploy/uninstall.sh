@@ -29,6 +29,7 @@ fi
 
 systemctl disable --now "$UNIT" 2>/dev/null || true
 storage_remove_units
+browser_remove_units
 rm -f "$UNIT_FILE"
 systemctl daemon-reload
 rm -f "$NGINX_CONF"

@@ -1,0 +1,11 @@
+# Следит за очередью запросов службы на старт/стоп контейнеров браузера.
+[Unit]
+Description=LinuxOps Web browser helper path
+After=network-online.target
+
+[Path]
+DirectoryNotEmpty=/var/lib/linuxops-web/browser/queue
+Unit=linuxops-browser.service
+
+[Install]
+WantedBy=multi-user.target

@@ -4,11 +4,12 @@
 @inject LoginService Login
 @inject NavigationManager Nav
 @inject WebStore Store
+@inject BrandLogo Logo
 @inject RecordingsKeeper Keeper
 
 <div class="app">
     <header class="header">
-        <div class="brand">LinuxOps</div>
+        <div class="brand"><span class="brand-mark" aria-hidden="true"><img src="@Logo.Src(Store)" alt="" width="42" height="24" /></span>MK<span>LinuxOps</span></div>
         @if (Store.LoadLocalAdmin() is { NoTotp: true, Enabled: true })
         {
             <span class="lab-badge" title="Лабораторный режим: admin / admin без TOTP. Выключить: linuxops-web → Local admin">ЛАБА</span>
@@ -53,6 +54,7 @@
                 {
                     case "history": <HistoryTab S="S" Active="@(S.Tab == k)" />; break;
                     case "terminal": <TerminalTab S="S" Active="@(S.Tab == k)" />; break;
+                    case "browser": <BrowserTab S="S" Active="@(S.Tab == k)" />; break;
                     case "powershell": <PowerShellTab S="S" Active="@(S.Tab == k)" />; break;
                     case "ssh": <FilesTab S="S" Active="@(S.Tab == k)" />; break;
                 }
@@ -90,7 +92,7 @@
     private static readonly (string Key, string Text)[] Tabs =
     {
         ("inventory", "Inventory"), ("actions", "Actions"), ("fleet", "Vulnerabilities"), ("ssh", "SSH Files"),
-        ("terminal", "Connections"), ("powershell", "PowerShell"), ("history", "History")
+        ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("history", "History")
     };
 
     private IEnumerable<(string Key, string Text)> VisibleTabs =>
@@ -98,6 +100,7 @@
         {
             "ssh" => S.Can(Perm.FilesRead),
             "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp),
+            "browser" => S.Can(Perm.Browser),
             "powershell" => S.Can(Perm.Vcenter),
             "fleet" => S.Can(Perm.FleetView),
             "inventory" => S.Can(Perm.HostsEdit),
@@ -121,6 +124,7 @@
         S.Changed += Redraw;
         S.Dialogs.Changed += Redraw;
         S.Prompts.Changed += Redraw;
+        Logo.Changed += Redraw;
         S.Load();
         S.RefreshPreview();
     }
@@ -158,7 +162,7 @@
     private async Task Logout() => await JS.InvokeVoidAsync("lo.logout");
 
     // вкладки, которые не пересоздаются (сеансы в них переживают смену вкладки); порядок — как открывали
-    private static readonly string[] KeepAlive = { "history", "terminal", "powershell", "ssh" };
+    private static readonly string[] KeepAlive = { "history", "terminal", "browser", "powershell", "ssh" };
     private readonly List<string> _kept = new();
 
 
@@ -181,5 +185,6 @@
         S.Changed -= Redraw;
         S.Dialogs.Changed -= Redraw;
         S.Prompts.Changed -= Redraw;
+        Logo.Changed -= Redraw;
     }
 }

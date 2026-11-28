@@ -14,7 +14,7 @@
                     <div class="muted small" style="margin-top:2px">@(_mode switch
                     {
                         Mode.Audit => "Кто и что делал в сервисе.",
-                        Mode.Sessions => "Терминалы и RDP: идущие и записи.",
+                        Mode.Sessions => "Терминалы, RDP и браузер: идущие и записи.",
                         _ => S.User.Limited ? "Последние запуски по вашим хостам." : "Последние запуски по хостам."
                     })</div>
                 </div>
@@ -185,7 +185,7 @@
 
 @code {
     // вид сеанса: RDP, SSH или PowerShell на сервере (технически тоже SSH к самому серверу)
-    private static string Kind(string protocol, string host) => protocol == "rdp" ? "RDP" : host == "PowerShell (сервер)" ? "PS" : "SSH";
+    private static string Kind(string protocol, string host) => protocol == "rdp" ? "RDP" : protocol == "vnc" ? "Browser" : host == "PowerShell (сервер)" ? "PS" : "SSH";
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
     /// <summary>Вкладка на экране (0.7.8: при смене вкладки не пересоздаётся — просмотр и проигрыватель остаются).</summary>
     [Parameter] public bool Active { get; set; } = true;
@@ -301,13 +301,13 @@
         foreach (var why in new[] { "запись удалена", "без записи" })
         {
             if (!s.Status.Contains(why, StringComparison.Ordinal)) continue;
-            await _mod.InvokeVoidAsync("stop", PlayerId);
+            await _mod!.InvokeVoidAsync("stop", PlayerId);
             _recError = "— " + s.Status[s.Status.IndexOf(why, StringComparison.Ordinal)..];
             return;
         }
-        if (s.Status.StartsWith("идёт", StringComparison.Ordinal)) { _recError = "— сеанс ещё идёт: запись — после закрытия"; await _mod.InvokeVoidAsync("stop", PlayerId); return; }
-        await _mod.InvokeVoidAsync("play", PlayerId, $"guac/recording/{s.Id}", _self, WrapId);
-        await _mod.InvokeVoidAsync("setSpeed", PlayerId, _speed);
+        if (s.Status.StartsWith("идёт", StringComparison.Ordinal)) { _recError = "— сеанс ещё идёт: запись — после закрытия"; await _mod!.InvokeVoidAsync("stop", PlayerId); return; }
+        await _mod!.InvokeVoidAsync("play", PlayerId, $"guac/recording/{s.Id}", _self, WrapId);
+        await _mod!.InvokeVoidAsync("setSpeed", PlayerId, _speed);
     }
 
     private async Task PlayPause() { if (_mod is not null) await _mod.InvokeVoidAsync("playPause", PlayerId); }

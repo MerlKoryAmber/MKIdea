@@ -116,8 +116,8 @@ public static partial class CveCheck
             }
         }
 
-        // DSA/USN/DLA дублируют CVE-записи того же дистрибутива — берём только *CVE-*
-        ids = ids.Where(id => CveIdOf(id).Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        // *CVE-* — сразу; DSA/USN/DLA/GHSA — читаем запись и берём CVE из aliases (если такой CVE ещё нет в выдаче)
+        ids = ids.Distinct(StringComparer.Ordinal).ToList();
         if (ids.Count == 0) return "";
 
         using var gate = new SemaphoreSlim(4);
@@ -129,15 +129,27 @@ public static partial class CveCheck
         }));
 
         var pendingNvd = new List<(string Cve, int Index)>();
-        foreach (var (id, fetched) in details)
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        // сначала записи *CVE-* (в них оценка и исправление по пакету дистрибутива), потом advisory с aliases
+        foreach (var (id, fetched) in details.OrderBy(d => CveIdOf(d.Id).Length > 0 ? 0 : 1))
         {
-            var cve = CveIdOf(id);
-            if (cve.Length == 0) continue;
-            if (fetched.Body is null) { open.Add((cve, 0, false, "", "нет ответа OSV — проверить вручную", default)); continue; }
+            var direct = CveIdOf(id);
+            if (fetched.Body is null)
+            {
+                if (direct.Length > 0 && seen.Add(direct)) open.Add((direct, 0, false, "", "нет ответа OSV — проверить вручную", default));
+                continue;
+            }
 
             using var doc = JsonDocument.Parse(fetched.Body);
             var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) { open.Add((cve, 0, false, "", "ответ OSV не разобран — проверить вручную", default)); continue; }
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                if (direct.Length > 0 && seen.Add(direct)) open.Add((direct, 0, false, "", "ответ OSV не разобран — проверить вручную", default));
+                continue;
+            }
+
+            var cves = direct.Length > 0 ? [direct] : OsvAliasCves(root);
+            if (cves.Count == 0) continue;
 
             var title = Trim(Str(root, "summary"));
             if (title.Length == 0 && Prop(root, "details", out var det) && det.ValueKind == JsonValueKind.String)
@@ -146,20 +158,41 @@ public static partial class CveCheck
             var (score, net) = OsvSeverity(root);
             var fix = OsvFixedIn(root, p.Eco, p.Src);
             var fixText = fix.Length > 0 ? $"исправлено в {fix}" : "исправления нет";
-            open.Add((cve, score, net, title, fixText, default));
-            if (score <= 0) pendingNvd.Add((cve, open.Count - 1));
+            foreach (var cve in cves)
+            {
+                if (!seen.Add(cve)) continue;
+                open.Add((cve, score, net, title, fixText, default));
+                if (score <= 0) pendingNvd.Add((cve, open.Count - 1));
+            }
         }
 
         // В OSV обычно только вектор CVSS без числа — число берём из NVD по CVE (тот же кэш Get)
+        var noScore = 0;
         foreach (var (cve, idx) in pendingNvd)
         {
-            var (score, net) = await NvdScoreById(cve, ctx);
+            var (score, net, got) = await NvdScoreById(cve, ctx);
+            if (!got) { noScore++; continue; }
             if (score <= 0 && !net) continue;
             var cur = open[idx];
             open[idx] = (cur.Id, score > 0 ? score : cur.Score, net || cur.Net, cur.Title, cur.Fix, cur.FixEvr);
         }
 
-        return "";
+        // без оценки срочность по CVSS не определить — честно сказать, а не считать 0
+        return noScore > 0 ? $"оценка CVSS не получена для {noScore} CVE (NVD не ответила)" : "";
+    }
+
+    /// <summary>CVE из aliases/upstream записи OSV (для DSA/USN/DLA/GHSA).</summary>
+    private static List<string> OsvAliasCves(JsonElement root)
+    {
+        var list = new List<string>();
+        foreach (var key in new[] { "aliases", "upstream" })
+        {
+            if (!Prop(root, key, out var arr)) continue;
+            foreach (var a in Arr(arr))
+                if (a.ValueKind == JsonValueKind.String && a.GetString() is { } s && CveIdOf(s) is { Length: > 0 } c && !list.Contains(c))
+                    list.Add(c);
+        }
+        return list;
     }
 
     /// <summary>ALPINE-CVE-2025-23419 / DEBIAN-CVE-… / UBUNTU-CVE-… / CVE-… → CVE-…; иначе пусто (DSA/USN).</summary>
@@ -247,23 +280,26 @@ public static partial class CveCheck
     }
 
     /// <summary>Число CVSS и AV:N из NVD по номеру CVE (кэш nvd-id-CVE-…).</summary>
-    private static async Task<(double Score, bool Net)> NvdScoreById(string cveId, Ctx ctx)
+    /// <remarks>Got = false — NVD не ответила или ответ не разобран (оценки нет не потому, что её нет в базе).</remarks>
+    private static async Task<(double Score, bool Net, bool Got)> NvdScoreById(string cveId, Ctx ctx)
     {
         var url = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=" + Uri.EscapeDataString(cveId);
         var f = await Get("nvd-id-" + cveId, url, ctx, nvd: true);
-        if (f.Body is null) return (0, false);
+        if (f.Body is null) return (0, false, false);
         try
         {
             using var doc = JsonDocument.Parse(f.Body);
-            if (!Prop(doc.RootElement, "vulnerabilities", out var vs)) return (0, false);
+            if (!Prop(doc.RootElement, "vulnerabilities", out var vs)) return (0, false, false);
             foreach (var v in Arr(vs))
             {
                 if (!Prop(v, "cve", out var c)) continue;
-                return NvdScore(c);
+                var (s, n) = NvdScore(c);
+                return (s, n, true);
             }
+            return (0, false, true);
         }
         catch (JsonException) { }
-        return (0, false);
+        return (0, false, false);
     }
 
     private static string JsonEsc(string s)

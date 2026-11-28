@@ -1,9 +1,13 @@
 # LinuxOps — CURRENT
 
-**Версия:** 0.3.56
+**Версия:** 0.3.57
 
 ## Отложено
 - **LinuxOps Web** — начат в ветке `feature/linuxops-web`: 0.1.0 (ядро, Inventory, Actions, «Версии ПО» с CVE, «Обновить отмеченное», аудит) — `docs/linuxops.web/CURRENT.md`. Дальше нужен стенд — ВМ AlmaLinux 10 (2 vCPU, 4 ГБ, 40 ГБ) с доступом root по ключу. План — `docs/linuxops/PLAN-web.md`.
+
+## 0.3.57
+- **«Версии ПО», OSV: CVE из бюллетеней USN / DSA / DLA / GHSA больше не теряются** — ядро общее с LinuxOps Web 0.7.16. Раньше записи без `CVE-` в номере отбрасывались до чтения; теперь CVE берутся из `aliases` / `upstream` бюллетеня (без повторов с записями `*-CVE-*`).
+- Если оценку CVSS взять неоткуда (в OSV нет числа, NVD не ответила), это сказано в ячейке («оценка CVSS не получена для N CVE»), а не считается нулём.
 
 ## 0.3.56
 - **Пакеты Alpine / Debian / Ubuntu в «Версиях ПО» сверяются с OSV.dev** — ядро общее с LinuxOps Web 0.7.15. На хосте и в контейнерах; ecosystem — по `ID` / `VERSION_ID` os-release (`Alpine:v3.21`, `Debian:13`, `Ubuntu:24.04:LTS`), имя — исходный пакет (dpkg source, apk origin). Оценка CVSS — по вектору из OSV, NVD — только если вектора нет. Раньше Debian / Ubuntu — «не сверялись», Alpine — по NVD.

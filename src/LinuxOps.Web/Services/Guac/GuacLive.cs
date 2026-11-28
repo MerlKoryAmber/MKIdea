@@ -8,7 +8,7 @@ public sealed class LiveSession
     public required string Id { get; init; }
     public required string Who { get; init; }
     public required string Login { get; init; }
-    /// <summary>ssh | rdp</summary>
+    /// <summary>ssh | rdp | vnc</summary>
     public required string Protocol { get; init; }
     public required string HostTitle { get; init; }
     public DateTime Started { get; } = DateTime.Now;

@@ -20,6 +20,7 @@ public static class Perm
     public const string Vcenter = "vcenter";          // vCenter и PowerShell — только встроенная «Админ»
     public const string SessionsWatch = "sessions.watch"; // смотреть чужой идущий сеанс вживую (только просмотр)
     public const string SessionsClose = "sessions.close"; // закрыть чужой идущий сеанс
+    public const string Browser = "browser";              // браузер: веб-страницы из белого списка (только назначение на «всё»)
 
     public static readonly (string Id, string Text)[] All =
     {
@@ -36,11 +37,12 @@ public static class Perm
         (Settings, "Настройки: вход, роли, назначения (только назначение на «всё»)"),
         (SessionsWatch, "Сеансы: смотреть идущие вживую (только назначение на «всё»)"),
         (SessionsClose, "Сеансы: закрывать идущие (только назначение на «всё»)"),
+        (Browser, "Браузер: веб-страницы из белого списка (только назначение на «всё»)"),
         (Vcenter, "vCenter и PowerShell (только встроенная «Админ»)")
     };
 
     /// <summary>Действуют только из назначения на «всё»: у них нет объекта.</summary>
-    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose };
+    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Browser };
 
     /// <summary>В своих ролях не выдаются.</summary>
     /// Inventory — только админы (владелец, 22.11.2026): остальным вкладка не показывается.
@@ -51,7 +53,7 @@ public static class Perm
         HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить", HostsEdit => "Inventory",
         Terminal => "терминал", Rdp => "RDP", FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",
-        SessionsWatch => "сеансы: смотреть", SessionsClose => "сеансы: закрывать", _ => id
+        SessionsWatch => "сеансы: смотреть", SessionsClose => "сеансы: закрывать", Browser => "браузер", _ => id
     };
 }
 

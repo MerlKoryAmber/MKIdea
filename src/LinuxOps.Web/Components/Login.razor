@@ -3,11 +3,12 @@
 @using LinuxOps.Web.Services.Auth
 @inject LoginService Svc
 @inject WebStore Store
+@inject BrandLogo Logo
 @inject NavigationManager Nav
 
 <div class="login-page">
     <div class="login-card">
-        <div class="login-brand">LinuxOps <span>web</span></div>
+        <div class="login-brand"><span class="brand-mark" aria-hidden="true"><img src="@Logo.Src(Store)" alt="" width="42" height="24" /></span>MK<span>LinuxOps</span></div>
         @if (_lab)
         {
             <div class="lab-badge wide">ЛАБА: admin / admin без второго фактора</div>

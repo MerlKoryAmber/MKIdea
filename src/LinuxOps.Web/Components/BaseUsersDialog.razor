@@ -9,7 +9,7 @@
             <div class="muted small" style="margin-bottom:6px">Учётки, которые ставятся на отмеченные хосты одной кнопкой «Применить» (тем же способом, что «Добавить пользователя»). Ничего не удаляется. «Закрыть доступ» выключает запись здесь, чтобы доступ не вернулся.</div>
             @if (_users.Count == 0)
             {
-                <div class="muted" style="padding:14px 0">Список пуст. «Добавить», «С хоста…» или «Из аудита».</div>
+                <div class="muted" style="padding:14px 0">@(S.CanEditBaseUsers ? "Список пуст. «Добавить», «С хоста…» или «Из аудита»." : "Список пуст.")</div>
             }
             else
             {
@@ -92,11 +92,18 @@
     @switch (_pane)
     {
         case Pane.List:
-            <button class="btn" @onclick="() => Edit(null)">Добавить</button>
-            <button class="btn" @onclick="() => Edit(_users.FirstOrDefault(u => u.Login == _sel))" disabled="@(_sel is null)">Изменить</button>
-            <button class="btn" @onclick="Delete" disabled="@(_sel is null)">Убрать</button>
-            <button class="btn" @onclick="FromHost">С хоста…</button>
-            <button class="btn" style="margin-right:auto" @onclick="FromAudit">Из аудита</button>
+            @if (S.CanEditBaseUsers)
+            {
+                <button class="btn" @onclick="() => Edit(null)">Добавить</button>
+                <button class="btn" @onclick="() => Edit(_users.FirstOrDefault(u => u.Login == _sel))" disabled="@(_sel is null)">Изменить</button>
+                <button class="btn" @onclick="Delete" disabled="@(_sel is null)">Убрать</button>
+                <button class="btn" @onclick="FromHost">С хоста…</button>
+                <button class="btn" style="margin-right:auto" @onclick="FromAudit">Из аудита</button>
+            }
+            else
+            {
+                <span class="muted small" style="margin-right:auto">Список меняет «Применить» на всё.</span>
+            }
             <button class="btn" style="width:110px" @onclick="() => D.Result.TrySetResult(null)">Закрыть</button>
             <button class="btn primary" style="min-width:120px" @onclick="ToConfirm" disabled="@(D.Targets.Count == 0 || !_users.Any(u => u.Enabled))"
                     title="@(D.Targets.Count == 0 ? "Отметьте хосты слева" : "Поставить включённых на отмеченные хосты")">Применить…</button>

@@ -1,0 +1,52 @@
+@* ⚙ → «Браузер»: белый список адресов и буфер обмена для вкладки Browser. *@
+
+<div class="muted small" style="margin-bottom:6px">Пустой список — браузер выключен.</div>
+<div class="form-grid">
+    <label>Белый список</label>
+    <div>
+        <textarea class="input" @bind="_allow" rows="8" placeholder="@Placeholder" style="width:min(520px,100%);font-family:monospace"></textarea>
+        <div class="muted small">Примеры: <code>idrac.corp.local</code>, <code>*.lab.local</code>, <code>10.1.2.3</code>, <code>10.1.0.0/24</code>.</div>
+    </div>
+    <label>Избранное</label>
+    <div>
+        <textarea class="input" @bind="_favs" rows="4" placeholder="https://idrac.corp.local" style="width:min(520px,100%);font-family:monospace"></textarea>
+        <div class="muted small">Выпадающий список во вкладке Browser; адреса — из белого списка.</div>
+    </div>
+    <label>Буфер обмена</label>
+    <div>
+        <select class="input" @bind="_clipboard" style="width:auto">
+            <option value="both">В обе стороны</option>
+            <option value="paste">Только вставка с ПК</option>
+            <option value="off">Выключен</option>
+        </select>
+        <div class="muted small">Между страницей в сеансе и буфером ПК. По умолчанию — в обе стороны.</div>
+    </div>
+</div>
+<div class="wrap" style="margin-top:10px">
+    <button class="btn primary" @onclick="Save">Сохранить</button>
+    <span class="muted small" style="margin-left:8px">@_msg</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    private string _allow = "", _clipboard = "both", _favs = "", _msg = "";
+    private const string Placeholder = "idrac.corp.local\n*.lab.local\n10.1.0.0/24";
+
+    protected override void OnInitialized()
+    {
+        _allow = string.Join("\n", S.BrowserAllowLines);
+        _clipboard = S.BrowserClipboard;
+        _favs = string.Join("\n", S.BrowserFavoritesRaw);
+    }
+
+    private void Save()
+    {
+        _msg = S.SetBrowserSettings(_allow, _clipboard, _favs);
+        if (_msg.StartsWith("Сохранено", StringComparison.Ordinal))
+        {
+            _allow = string.Join("\n", S.BrowserAllowLines);
+            _clipboard = S.BrowserClipboard;
+            _favs = string.Join("\n", S.BrowserFavoritesRaw);
+        }
+    }
+}

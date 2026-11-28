@@ -1,4 +1,5 @@
 @inject WebStore Store
+@inject BrandLogo Logo
 @inject AuditLog Audit
 @inject IJSRuntime JS
 @inject FleetCheck Fleet
@@ -28,6 +29,7 @@ else
         {
             case "look":
                 @ThemeBlock
+                @LogoBlock
                 break;
 
             case "login":
@@ -121,9 +123,13 @@ else
                 <NetProxyPanel S="S" />
                 break;
 
+            case "browser":
+                <BrowserPanel S="S" />
+                break;
+
             case "rec":
                 <div class="section-title">Одновременные сеансы</div>
-                <div class="muted small" style="margin-bottom:6px">Терминалов, RDP и консолей PowerShell у одного человека во всех окнах. 0 — без предела.</div>
+                <div class="muted small" style="margin-bottom:6px">Терминалов, RDP, Browser и консолей PowerShell у одного человека во всех окнах. 0 — без предела.</div>
                 <div class="wrap" style="margin-bottom:16px">
                     <label class="small" style="margin-right:8px">Не больше на человека</label>
                     <input class="input" type="number" min="0" max="1000" @bind="_sessLimit" style="width:100px" />
@@ -239,7 +245,7 @@ else
 
     private static readonly Section[] AllSections =
     {
-        new("look", "🎨", "Внешний вид", "Тема — в этом браузере"),
+        new("look", "🎨", "Внешний вид", "Тема и логотип"),
         new("login", "🔑", "Вход", "AD, сессия, второй фактор MK 2FA"),
         new("accounts", "👤", "Учётки", "Локальный админ и локальные пользователи"),
         new("rights", "🛡", "Права", "Роли и назначения: кто, с какой ролью, на что"),
@@ -248,6 +254,7 @@ else
         new("fleet", "📊", "Проверка уязвимостей", "«Версии ПО» и CVE по всем хостам — по расписанию"),
         new("keys", "🔐", "Ключи SSH", "Срок смены ключа, созданного службой"),
         new("net", "🌐", "Выход в интернет", "Прокси сервера для сверки CVE и туннеля «через сервер»"),
+        new("browser", "🕸", "Браузер", "Белый список адресов и буфер обмена для вкладки Browser"),
         new("rec", "🎞", "Сеансы и записи", "Предел сеансов на человека; записи: срок, объём, нажатия клавиш, где хранить")
     };
 
@@ -366,7 +373,8 @@ else
     private string? _try;
 
     private static readonly (string, string)[] Themes = { ("system", "Как в системе"), ("light", "Светлая"), ("dark", "Тёмная") };
-    private string _theme = "";
+    private string _theme = "", _logoMsg = "";
+    private bool _logoBusy;
 
     private RenderFragment ThemeBlock => __builder =>
     {
@@ -379,6 +387,40 @@ else
             <span class="muted small">запоминается в этом браузере</span>
         </div>
     };
+
+    private RenderFragment LogoBlock => __builder =>
+    {
+        <div class="section-title" style="margin-top:18px">Логотип</div>
+        <div class="wrap" style="align-items:center">
+            <span class="brand-mark" aria-hidden="true"><img src="@Logo.Src(Store)" alt="" width="42" height="24" /></span>
+            <label class="btn sm file-btn @(_logoBusy ? "disabled" : "")">Загрузить…<InputFile OnChange="UploadLogo" accept=".png,.jpg,.jpeg,.svg,image/png,image/jpeg,image/svg+xml" style="display:none" disabled="@_logoBusy" /></label>
+            <button class="btn sm" @onclick="ResetLogo" disabled="@(_logoBusy || !Logo.HasCustom(Store))">Вернуть стандартный</button>
+        </div>
+        <div class="muted small" style="margin-top:6px">PNG, JPEG или SVG, до 512 КБ — в шапке и на входе</div>
+        @if (_logoMsg.Length > 0) { <div class="small" style="margin-top:6px">@_logoMsg</div> }
+    };
+
+    private async Task UploadLogo(InputFileChangeEventArgs e)
+    {
+        if (!S.Can(Perm.Settings)) { _logoMsg = "Нет права «Настройки»."; return; }
+        _logoMsg = ""; _logoBusy = true;
+        try
+        {
+            var f = e.File;
+            if (f.Size > BrandLogo.MaxBytes) { _logoMsg = "Больше 512 КБ."; return; }
+            await using var stream = f.OpenReadStream(BrandLogo.MaxBytes);
+            using var ms = new MemoryStream((int)Math.Min(f.Size, BrandLogo.MaxBytes));
+            await stream.CopyToAsync(ms);
+            _logoMsg = Logo.Save(Store, Audit, S.Who, ms.ToArray());
+        }
+        catch (Exception ex) { _logoMsg = "Не загрузился: " + ex.Message; }
+        finally { _logoBusy = false; }
+    }
+
+    private void ResetLogo()
+    {
+        _logoMsg = S.Can(Perm.Settings) ? Logo.Clear(Store, Audit, S.Who) : "Нет права «Настройки».";
+    }
 
     protected override async Task OnAfterRenderAsync(bool first)
     {

@@ -1,0 +1,300 @@
+@* Браузер внутренней сети: Chromium в контейнере на сервере → VNC → guacd. Право «browser», адреса из белого списка ⚙. *@
+@inject IJSRuntime JS
+@inject LinuxOps.Web.Services.Guac.GuacTickets Tickets
+@inject LinuxOps.Web.Services.Guac.GuacLive Live
+@inject BrowserHost Browsers
+@implements IAsyncDisposable
+
+<div class="page single">
+    <section class="surface conn-screen-wrap">
+        @if (!S.BrowserEnabled)
+        {
+            <div class="surface-header slim">
+                <div class="row"><span class="section-title grow">Browser</span></div>
+            </div>
+            <div class="conn-empty">
+                <div>Адреса не заданы — браузер выключен.</div>
+                <div class="small">
+                    @if (S.Can(Perm.Settings))
+                    {
+                        <button class="btn sm" @onclick="GoSettings">⚙ → Браузер</button>
+                    }
+                    else
+                    {
+                        <span>Попросите администратора заполнить белый список в настройках.</span>
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="surface-header slim">
+                <div class="row" style="flex-wrap:wrap;gap:6px;align-items:center">
+                    <input class="input" style="flex:1;min-width:200px" @bind="_address" @bind:event="oninput" placeholder="https://idrac.corp.local" autocomplete="off" @onkeydown="OnKey" />
+                    @if (S.BrowserFavorites.Count > 0)
+                    {
+                        <select @key="_favKey" class="input" style="width:auto;max-width:280px" title="Избранные адреса (⚙ → «Браузер»)" @onchange="PickFavorite">
+                            <option value="">Избранное…</option>
+                            @foreach (var fav in S.BrowserFavorites)
+                            {
+                                <option value="@fav">@fav</option>
+                            }
+                        </select>
+                    }
+                    <button class="btn sm primary" @onclick="Open" disabled="@_busy" title="Открыть в новом сеансе">Открыть</button>
+                </div>
+            </div>
+
+            @if (_tabs.Count > 0)
+            {
+                <div class="sess-tabs" role="tablist">
+                    @foreach (var t in _tabs)
+                    {
+                        <div class="sess-tab @(t == _cur ? "on" : "")" role="tab" aria-selected="@(t == _cur)" title="@t.Url" @key="t.N"
+                             @onclick="() => Select(t)" @onmouseup="e => TabMouseUp(t, e)" @oncontextmenu="e => TabMenu(t, e)" @oncontextmenu:preventDefault="true">
+                            <span class="sess-dot @t.Dot"></span>
+                            <span class="sess-name">@t.Label</span>
+                            <button class="sess-x" title="Закрыть вкладку" @onclick="() => CloseTab(t)" @onclick:stopPropagation="true">×</button>
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="surface-header slim">
+                <div class="row">
+                    <span class="section-title grow">@(_cur?.Header ?? "Сеанс")<span class="muted small" style="margin-left:10px">@_cur?.State</span></span>
+                    <button class="btn sm" @onclick="Disconnect" disabled="@(_cur is not { Open: true })">Отключить</button>
+                </div>
+            </div>
+            <div class="conn-screen" @onclick="FocusScreen">
+                @foreach (var t in _tabs)
+                {
+                    <div class="conn-host" id="@t.ScreenId" @key="t.N" style="@(t == _cur ? "" : "display:none")"></div>
+                }
+                @if (_cur is null)
+                {
+                    <div class="conn-empty">
+                        <div>Введите адрес и нажмите «Открыть».</div>
+                        <div class="small">@(RecordingStorage.CannotRecord() is { } noRec ? "Сейчас сеансы идут без записи: " + noRec + "." : "Сеанс записывается (History → Сеансы).")</div>
+                    </div>
+                }
+                else if (!_cur.Open)
+                {
+                    <div class="conn-empty"><div>@(_cur.State.Length > 0 ? _cur.State : "Не подключено.")</div></div>
+                }
+            </div>
+        }
+    </section>
+</div>
+
+@if (_tabMenu is { } tm)
+{
+    <div class="ctx-overlay" @onclick="() => _tabMenu = null" @oncontextmenu="() => _tabMenu = null" @oncontextmenu:preventDefault="true"></div>
+    <div class="ctx-menu" style="left:min(@Px(tm.X)px, calc(100vw - 230px));top:min(@Px(tm.Y)px, calc(100vh - 160px))">
+        <button @onclick="() => MenuDo(() => CloseTab(tm.Tab))">Закрыть</button>
+        <button @onclick="() => MenuDo(() => CloseOthers(tm.Tab))" disabled="@(_tabs.Count < 2)">Закрыть остальные</button>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    [Parameter] public bool Active { get; set; } = true;
+    protected override bool ShouldRender() => Active;
+
+    private sealed class Sess
+    {
+        public required int N { get; init; }
+        public required string Url { get; init; }
+        public required string Label { get; init; }
+        public string ScreenId => "guac-browser-" + N;
+        public string Header => Label;
+        public string State { get; set; } = "";
+        public int St { get; set; }
+        public bool Open { get; set; }
+        public bool Busy { get; set; }
+        public DotNetObjectReference<SessCallbacks>? Cb { get; set; }
+        public string Dot => St == 3 && Open ? "on" : Busy || (Open && St is 0 or 1 or 2) ? "wait" : "off";
+    }
+
+    public sealed class SessCallbacks
+    {
+        private readonly BrowserTab _owner;
+        private readonly object _tab;
+        internal SessCallbacks(BrowserTab owner, object tab) { _owner = owner; _tab = tab; }
+        [JSInvokable] public Task OnGuacState(int st) => _owner.State((Sess)_tab, st);
+        [JSInvokable] public Task OnGuacError(string message) => _owner.Error((Sess)_tab, message);
+    }
+
+    private readonly List<Sess> _tabs = new();
+    private Sess? _cur;
+    private int _next;
+    private string _address = "";
+    private bool _busy;
+    private IJSObjectReference? _mod;
+    private (Sess Tab, double X, double Y)? _tabMenu;
+    private bool _wasActive = true;
+
+    private static string Px(double v) => Math.Max(4, v).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+    private static string ShortLabel(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var u)) return url.Length > 40 ? url[..40] + "…" : url;
+        var s = u.Host + (u.PathAndQuery is "/" or "" ? "" : u.PathAndQuery);
+        return s.Length > 36 ? s[..36] + "…" : s;
+    }
+
+    private int _favKey;
+
+    /// <summary>Выбор из избранного — сразу в новом сеансе.</summary>
+    private async Task PickFavorite(ChangeEventArgs e)
+    {
+        var v = e.Value?.ToString() ?? "";
+        if (v.Length == 0) return;
+        _address = v;
+        _favKey++; // список снова на «Избранное…»
+        await Open();
+    }
+
+    private async Task GoSettings()
+    {
+        try { await JS.InvokeVoidAsync("sessionStorage.setItem", "lo.settings.section", "browser"); } catch (JSException) { }
+        S.Tab = "settings";
+        S.Notify();
+    }
+
+    private Task OnKey(KeyboardEventArgs e) => e.Key == "Enter" ? Open() : Task.CompletedTask;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Active == _wasActive) return;
+        _wasActive = Active;
+        if (Active && _cur is { Open: true } && _mod is not null) { await Task.Yield(); await _mod.InvokeVoidAsync("focus", _cur.ScreenId); }
+    }
+
+    private async Task Open()
+    {
+        if (_busy) return;
+        if (!S.SessionSlotFree(Live)) return;
+        var addr = _address.Trim();
+        if (addr.Length == 0) { S.ShowNotice("Введите адрес."); return; }
+
+        _busy = true;
+        try
+        {
+            // Xvfb: стартовый размер; смену в сеансе не поддерживаем — guac.js вписывает картинку в окно
+            _mod ??= await JS.InvokeAsync<IJSObjectReference>("import", WebPaths.Asset("./guac.js"));
+
+            var t = new Sess { N = ++_next, Url = addr, Label = ShortLabel(addr), Busy = true, State = "запуск…" };
+            t.Cb = DotNetObjectReference.Create(new SessCallbacks(this, t));
+            _tabs.Add(t);
+            _cur = t;
+            StateHasChanged();
+            await Task.Yield();
+
+            // экран сеанса — по области вкладки (чётные, в разумных пределах); не измерилось — 1280×800
+            var wh = await _mod.InvokeAsync<int[]>("measure", t.ScreenId);
+            var w = wh.Length == 2 && wh[0] > 0 ? Math.Clamp(wh[0] & ~1, 800, 2560) : 1280;
+            var h = wh.Length == 2 && wh[1] > 0 ? Math.Clamp(wh[1] & ~1, 500, 1600) : 800;
+            var ticket = await S.OpenBrowser(addr, w, h, Tickets, Browsers, Live);
+            // вкладку закрыли (или ушли со страницы), пока поднимался контейнер — убрать его сразу, не ждать OrphanLoop
+            if (_disposed || !_tabs.Contains(t)) { if (ticket is not null) await S.CancelBrowser(ticket, Tickets, Browsers); return; }
+            if (ticket is null) { t.Busy = false; t.State = "не подключено"; await CloseTab(t, ask: false); return; }
+            t.Open = true;
+            t.State = "подключение…";
+            t.Busy = false;
+            StateHasChanged();
+            await Task.Yield();
+            if (_disposed || !_tabs.Contains(t)) { await S.CancelBrowser(ticket, Tickets, Browsers); return; }
+            await _mod.InvokeVoidAsync("open", t.ScreenId, ticket, t.Cb, "vnc");
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Select(Sess t)
+    {
+        _cur = t;
+        StateHasChanged();
+        if (t.Open && _mod is not null) { await Task.Yield(); await _mod.InvokeVoidAsync("focus", t.ScreenId); }
+    }
+
+    private async Task CloseScreen(Sess t)
+    {
+        t.Open = false;
+        t.St = 5;
+        try { if (_mod is not null) await _mod.InvokeVoidAsync("close", t.ScreenId); } catch (JSDisconnectedException) { }
+    }
+
+    private async Task Disconnect()
+    {
+        if (_cur is not { Open: true } t) return;
+        await CloseScreen(t);
+        t.State = "отключено";
+    }
+
+    private async Task CloseTab(Sess t) => await CloseTab(t, ask: true);
+
+    private async Task CloseTab(Sess t, bool ask)
+    {
+        if (ask && t.Open && !await S.Dialogs.Confirm($"Сеанс «{t.Label}» подключён. Закрыть?", "Закрыть вкладку")) return;
+        await CloseScreen(t);
+        var i = _tabs.IndexOf(t);
+        _tabs.Remove(t);
+        t.Cb?.Dispose();
+        if (_cur == t) _cur = _tabs.Count == 0 ? null : _tabs[Math.Min(i, _tabs.Count - 1)];
+        StateHasChanged();
+    }
+
+    private async Task CloseOthers(Sess keep)
+    {
+        var others = _tabs.Where(x => x != keep).ToList();
+        var live = others.Count(x => x.Open);
+        if (live > 0 && !await S.Dialogs.Confirm($"Закрыть остальные вкладки ({others.Count})? Подключённых: {live}.", "Закрыть остальные")) return;
+        foreach (var x in others) await CloseTab(x, ask: false);
+        await Select(keep);
+    }
+
+    private Task TabMouseUp(Sess t, MouseEventArgs e) => e.Button == 1 ? CloseTab(t) : Task.CompletedTask;
+    private void TabMenu(Sess t, MouseEventArgs e) => _tabMenu = (t, e.ClientX, e.ClientY);
+    private async Task MenuDo(Func<Task> act) { _tabMenu = null; await act(); }
+
+    private async Task FocusScreen()
+    {
+        if (_mod is not null && _cur is { Open: true } t) await _mod.InvokeVoidAsync("focus", t.ScreenId);
+    }
+
+    private Task State(Sess t, int st) => InvokeAsync(() =>
+    {
+        if (!_tabs.Contains(t)) return;
+        if (!t.Open && st >= 4) { StateHasChanged(); return; }
+        t.St = st;
+        t.State = st switch { 1 => "подключение…", 2 => "ожидание…", 3 => "подключено", 4 => "отключение…", 5 => "отключено", _ => t.State };
+        if (st == 5) t.Open = false;
+        StateHasChanged();
+    });
+
+    private Task Error(Sess t, string message) => InvokeAsync(() =>
+    {
+        if (!_tabs.Contains(t)) return;
+        t.State = "ошибка";
+        var text = message.StartsWith("Открыто сеансов", StringComparison.Ordinal) || message.Contains("администратор", StringComparison.Ordinal)
+            ? message : "Браузер: " + message;
+        S.ShowNotice($"{t.Label}: {text}");
+        StateHasChanged();
+    });
+
+    private bool _disposed;
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try
+        {
+            if (_mod is not null)
+            {
+                foreach (var t in _tabs) await _mod.InvokeVoidAsync("close", t.ScreenId);
+                await _mod.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        foreach (var t in _tabs) t.Cb?.Dispose();
+    }
+}

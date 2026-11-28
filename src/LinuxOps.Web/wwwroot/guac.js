@@ -91,7 +91,8 @@ export function open(elId, ticket, dotnet, protocol, viewOnly) {
         writer.sendEnd();
         // буфер уже у хоста; вставить: терминал guacd — Ctrl+Shift+V, Windows (RDP) — Ctrl+V
         const CTRL = 0xFFE3, SHIFT = 0xFFE1;
-        const seq = protocol === 'rdp'
+        // RDP и Chromium (VNC) — Ctrl+V; терминал guacd — Ctrl+Shift+V
+        const seq = (protocol === 'rdp' || protocol === 'vnc')
             ? [[1, CTRL], [1, 0x76], [0, 0x76], [0, CTRL]]
             : [[1, CTRL], [1, SHIFT], [1, 0x56], [0, 0x56], [0, SHIFT], [0, CTRL]];
         seq.forEach(([d, k]) => client.sendKeyEvent(d, k));
@@ -312,3 +313,9 @@ export function stop(elId) {
 // Кнопка «Весь экран» вызывает это прямо из щелчка (onclick, не через сервер Blazor):
 // браузер пускает в полноэкранный режим только из действия пользователя.
 window.loRecFullscreen = fullscreen;
+
+/** Размер области экрана (для Xvfb браузера: экран сеанса — по окну). */
+export function measure(elId) {
+    const e = document.getElementById(elId);
+    return e ? [e.clientWidth | 0, e.clientHeight | 0] : [0, 0];
+}

@@ -1,0 +1,11 @@
+# Помощник Browser: запускает/останавливает контейнеры Chromium по запросу службы linuxops-web.
+# Триггер — linuxops-browser.path (файл в очереди).
+[Unit]
+Description=LinuxOps Web browser helper (podman)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/linuxops-web/current/deploy/browser-ctl.sh apply
+Nice=5

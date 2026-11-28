@@ -146,13 +146,16 @@ public sealed partial class WebSession
 
     public int BaseUsersCount => _store.LoadBaseUsers().Count;
 
+    /// <summary>Общий список меняет только «Применить» на всё (назначение на папку — только ставит учётки на свои хосты).</summary>
+    public bool CanEditBaseUsers => CanOnFolder(Auth.Perm.RunApply, "");
+
     /// <summary>
     /// Добавить или изменить запись. password: null — оставить прежний, "" — убрать, иначе новый.
-    /// Список общий для всех: менять его может тот, у кого есть «Применить» (он же ставит учётки на хосты).
+    /// Список общий для всех: менять — «Применить» на всё (не на папку: иначе оператор папки правил бы список для всех).
     /// </summary>
     public string? SaveBaseUser(string? oldLogin, BaseUserView edit, string? password)
     {
-        if (!Allowed(Auth.Perm.RunApply, "Базовые пользователи: изменить")) return "Нет права «Применить».";
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: изменить")) return "Нужно право «Применить» на всё.";
         var users = _store.LoadBaseUsers();
         var existing = oldLogin is null ? null : users.FirstOrDefault(u => u.Login == oldLogin);
         var pass = password ?? existing?.Password ?? "";
@@ -173,7 +176,7 @@ public sealed partial class WebSession
 
     public void SetBaseUserEnabled(string login, bool on)
     {
-        if (!Allowed(Auth.Perm.RunApply, "Базовые пользователи: изменить")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: изменить")) return;
         var users = _store.LoadBaseUsers();
         if (users.FirstOrDefault(u => u.Login == login) is not { } u || u.Enabled == on) return;
         u.Enabled = on;
@@ -183,7 +186,7 @@ public sealed partial class WebSession
 
     public void DeleteBaseUser(string login)
     {
-        if (!Allowed(Auth.Perm.RunApply, "Базовые пользователи: убрать")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: убрать")) return;
         var users = _store.LoadBaseUsers();
         if (users.RemoveAll(u => u.Login == login) == 0) return;
         _store.SaveBaseUsers(users);
@@ -238,7 +241,7 @@ public sealed partial class WebSession
     /// <summary>Добавить найденные в список: новых — как есть, существующим — sudo «или» и новые ключи.</summary>
     public void ImportBaseUsers(IEnumerable<UserProvisioning.HostUserCandidate> chosen, string from)
     {
-        if (!Allowed(Auth.Perm.RunApply, "Базовые пользователи: добавить")) return;
+        if (!AllowedOnFolder(Auth.Perm.RunApply, "", "Базовые пользователи: добавить")) return;
         var users = _store.LoadBaseUsers();
         var names = new List<string>();
         foreach (var c in chosen)

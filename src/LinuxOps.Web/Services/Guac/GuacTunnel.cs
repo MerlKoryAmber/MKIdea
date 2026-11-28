@@ -24,7 +24,14 @@ public static partial class GuacTunnel
     /// <summary>Текст отказа по пределу сеансов — один и тот же в окне и в туннеле.</summary>
     public static string LimitText(int limit) => $"Открыто сеансов: {limit} — это предел. Закройте ненужный и подключитесь снова.";
 
-    private static async Task Handle(HttpContext ctx, GuacTickets tickets, WebStore store, AuditLog audit, GuacLive live)
+    private static string SessionKind(string protocol) => protocol switch
+    {
+        "rdp" => "RDP",
+        "vnc" => "браузер",
+        _ => "терминал"
+    };
+
+    private static async Task Handle(HttpContext ctx, GuacTickets tickets, WebStore store, AuditLog audit, GuacLive live, BrowserHost browsers)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         var q = ctx.Request.Query;
@@ -53,6 +60,8 @@ public static partial class GuacTunnel
             if (!live.TryReserve(ticket.Login, limit))
             {
                 audit.Write(ticket.Who, "сеанс: отказ — предел", $"{ticket.HostTitle}: уже {limit} одновременно");
+                if (ticket.BrowserContainer is not null)
+                    await browsers.StopAsync(ticket.Id, ticket.BrowserContainer);
                 try
                 {
                     await WsSend(ws, GuacProtocol.Encode("", sessionId), ctx.RequestAborted);
@@ -62,6 +71,7 @@ public static partial class GuacTunnel
                 catch { }
                 return;
             }
+            if (ticket.BrowserContainer is not null) browsers.MarkConnected(ticket.Id);
         }
         TcpClient? tcp = null;
         try
@@ -110,7 +120,7 @@ public static partial class GuacTunnel
             else
             {
                 store.SessionStart(sessionId, ticket.Who, ticket.Protocol, ticket.HostTitle);
-                audit.Write(ticket.Who, (ticket.Protocol == "rdp" ? "RDP" : "терминал") + ": открыт", $"{ticket.HostTitle}, сеанс {sessionId}");
+                audit.Write(ticket.Who, SessionKind(ticket.Protocol) + ": открыт", $"{ticket.HostTitle}, сеанс {sessionId}");
                 if (ticket.NoRecording is { } noRec)
                 {
                     store.SessionNote(sessionId, "без записи: " + noRec);
@@ -186,7 +196,7 @@ public static partial class GuacTunnel
         catch (Exception ex) when (ex is IOException or SocketException or WebSocketException or FormatException)
         {
             status = "ошибка: " + ex.Message;
-            audit.Write(ticket.Who, watching ? "сеанс: просмотр — ошибка" : (ticket.Protocol == "rdp" ? "RDP" : "терминал") + ": ошибка", $"{ticket.HostTitle}: {ex.Message}");
+            audit.Write(ticket.Who, watching ? "сеанс: просмотр — ошибка" : SessionKind(ticket.Protocol) + ": ошибка", $"{ticket.HostTitle}: {ex.Message}");
         }
         finally
         {
@@ -210,8 +220,11 @@ public static partial class GuacTunnel
             {
                 store.SessionEnd(sessionId, status);
                 var mins = (DateTime.UtcNow - started).TotalMinutes;
-                audit.Write(ticket.Who, (ticket.Protocol == "rdp" ? "RDP" : "терминал") + ": закрыт", $"{ticket.HostTitle}, {mins:0.#} мин, сеанс {sessionId}" + (status == "закрыт" ? "" : ", " + status));
+                audit.Write(ticket.Who, SessionKind(ticket.Protocol) + ": закрыт", $"{ticket.HostTitle}, {mins:0.#} мин, сеанс {sessionId}" + (status == "закрыт" ? "" : ", " + status));
             }
+            // контейнер браузера — только у владельца сеанса (не у зрителя)
+            if (!watching && ticket.BrowserContainer is not null)
+                await browsers.StopAsync(ticket.Id, ticket.BrowserContainer);
         }
     }
 

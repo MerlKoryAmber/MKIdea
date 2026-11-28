@@ -493,6 +493,7 @@ activate_release() {
   recordings_dir_ensure
   etc_dir_ensure
   storage_ensure "$dir"
+  browser_ensure "$dir"
   # SELinux: релиз распакован во временный каталог и унёс метку user_tmp_t — служба шла бы в init_t.
   # По штатным меткам (usr_t, var_lib_t, etc_t) — в unconfined_service_t, как любая служба из /opt.
   if have_cmd restorecon; then restorecon -R "$dir" "$DATA_DIR" "$ETC_DIR" 2>/dev/null || true; fi
@@ -535,5 +536,55 @@ prune_releases() {
 release_where() { if [[ $PROVIDER == repo ]]; then echo "$RAW_BASE"; else echo "$API_URL $PROJECT"; fi; }
 
 # Хранилище записей сеансов (SMB, NFS, диск) — помощник root по запросу службы.
+# Браузер (Chromium в podman): очередь запросов службы → path-юнит → browser-ctl.sh
+BROWSER_UNIT=linuxops-browser
+BROWSER_QUEUE=$DATA_DIR/browser/queue
+BROWSER_RESULT=/run/linuxops-browser
+BROWSER_WORK=$DATA_DIR/browser/work
+
+browser_ensure() {
+  local dir="$1"
+  # откат на версию без браузера — юнитов в ней нет, ничего не делать
+  [[ -f $dir/deploy/$BROWSER_UNIT.service && -f $dir/deploy/$BROWSER_UNIT.path ]] || return 0
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$DATA_DIR/browser"
+  install -d -o "$SVC_USER" -g "$SVC_USER" -m 700 "$BROWSER_QUEUE"
+  install -d -m 700 "$BROWSER_WORK"
+  install -d -o root -g "$SVC_USER" -m 750 "$BROWSER_RESULT"
+  install -m 644 "$dir/deploy/$BROWSER_UNIT.service" "/etc/systemd/system/$BROWSER_UNIT.service"
+  install -m 644 "$dir/deploy/$BROWSER_UNIT.path" "/etc/systemd/system/$BROWSER_UNIT.path"
+  chmod 755 "$dir/deploy/browser-ctl.sh" "$dir/deploy/browser/entrypoint.sh" 2>/dev/null || true
+  systemctl daemon-reload
+  systemctl enable --now "$BROWSER_UNIT.path" >/dev/null 2>&1 || warn "cannot enable $BROWSER_UNIT.path"
+  # образа нет (обновление со старой версии) — собрать; ошибка сборки не мешает обновлению
+  if have_cmd podman && ! podman image exists localhost/linuxops-browser:1 2>/dev/null; then browser_image_build "$dir" || true; fi
+}
+
+browser_remove_units() {
+  systemctl disable --now "$BROWSER_UNIT.path" >/dev/null 2>&1 || true
+  systemctl stop "$BROWSER_UNIT.service" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$BROWSER_UNIT.service" "/etc/systemd/system/$BROWSER_UNIT.path"
+  systemctl daemon-reload 2>/dev/null || true
+  # контейнеры сеансов
+  if have_cmd podman; then
+    local c
+    while read -r c; do
+      [[ -n $c ]] && podman rm -f "$c" >/dev/null 2>&1 || true
+    done < <(podman ps -aq --filter "label=linuxops.browser=1" 2>/dev/null || true)
+  fi
+}
+
+browser_image_build() {
+  local dir="${1:-$CURRENT_LINK}"
+  [[ -f $dir/deploy/browser/Containerfile ]] || { warn "no browser Containerfile"; return 1; }
+  have_cmd podman || { warn "podman not installed — Browser tab will not start containers"; return 1; }
+  log "building browser image (Alpine Chromium + Xvfb + x11vnc)…"
+  if bash "$dir/deploy/browser-ctl.sh" build-image; then
+    log "browser image ready"
+    return 0
+  fi
+  warn "browser image build failed (need network for Alpine packages, or: podman load -i <image.tar>)"
+  return 1
+}
+
 # shellcheck source=storage.sh
 source "$(dirname "${BASH_SOURCE[0]}")/storage.sh"

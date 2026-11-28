@@ -26,6 +26,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
 builder.Services.AddRazorComponents().AddInteractiveServerComponents(o => o.DetailedErrors = builder.Environment.IsDevelopment());
 builder.Services.AddSingleton<SecretBox>();
 builder.Services.AddSingleton<WebStore>();
+builder.Services.AddSingleton<BrandLogo>();
 builder.Services.AddSingleton<AuditLog>();
 builder.Services.AddSingleton<HostLocks>();
 builder.Services.AddSingleton<MkMfa>();
@@ -35,6 +36,8 @@ builder.Services.AddSingleton<LoginService>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Guac.GuacTickets>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Guac.GuacLive>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Files.FileDownloads>();
+builder.Services.AddSingleton<BrowserHost>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<BrowserHost>());
 builder.Services.AddSingleton<FleetCheck>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetCheck>());
 builder.Services.AddSingleton<KeyRotate>();
@@ -93,6 +96,7 @@ LinuxOps.Web.Services.Api.ApiEndpoints.MapApi(app);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 app.MapGuac();
 LinuxOps.Web.Services.Files.FileDownloads.Map(app);
+BrandLogo.Map(app);
 // Окно открыто и с ним работают — продлить сессию (иначе через IdleMinutes — выход).
 app.MapGet("/auth/ping", () => Results.NoContent()).RequireAuthorization();
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode().RequireAuthorization();
