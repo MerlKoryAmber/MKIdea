@@ -2,7 +2,7 @@
     <section class="surface">
         <div class="surface-header">
             <div class="section-title">Inventory · хосты и vCenter</div>
-            <div class="muted small" style="margin:2px 0 8px">Хосты Linux (SSH) и Windows (RDP) по папкам. Пароли и ключи — в хранилище сервиса (зашифрованы), в браузер не возвращаются. Щелчок по треугольнику сворачивает папку, правая кнопка — меню (правка, «Переместить в папку…», «Доступ…»); хост и папку можно перетащить мышью на папку.</div>
+            <div class="muted small" style="margin:2px 0 8px">Хосты Linux (SSH) и Windows (RDP) по папкам. Правая кнопка — меню.</div>
             <div class="wrap">
                 <button class="btn" style="min-width:110px" title="Новый хост — в выделенную папку" @onclick="AddHost" disabled="@(!CanAdd)">+ Хост Linux</button>
                 <button class="btn" style="min-width:120px" title="Хост Windows (RDP) — в выделенную папку" @onclick="AddWinHost" disabled="@(!CanAdd)">+ Хост Windows</button>

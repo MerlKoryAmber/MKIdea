@@ -13,9 +13,9 @@
                     <div class="section-title">@(_mode switch { Mode.Audit => "Аудит", Mode.Sessions => "Сеансы", _ => "History" })</div>
                     <div class="muted small" style="margin-top:2px">@(_mode switch
                     {
-                        Mode.Audit => "Кто и что делал в сервисе. Только дописывается; копия — в audit.log и syslog.",
-                        Mode.Sessions => "Терминалы и RDP через шлюз: кто, куда, сколько. Идущие — смотреть вживую и закрыть; запись экрана — проиграть, текст терминала — скачать.",
-                        _ => S.User.Limited ? "Последние dry-run / apply по вашим хостам — всех пользователей сервиса." : "Последние dry-run / apply по хостам и действиям — всех пользователей сервиса."
+                        Mode.Audit => "Кто и что делал в сервисе.",
+                        Mode.Sessions => "Терминалы и RDP: идущие и записи.",
+                        _ => S.User.Limited ? "Последние запуски по вашим хостам." : "Последние запуски по хостам."
                     })</div>
                 </div>
                 <button class="btn sm @(_mode == Mode.History ? "primary" : "")" style="min-width:80px;margin-right:6px" @onclick="() => Switch(Mode.History)">History</button>

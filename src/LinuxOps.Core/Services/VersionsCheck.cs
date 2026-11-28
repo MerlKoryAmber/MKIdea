@@ -58,7 +58,7 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
 
     public bool FromPackage => Package.Length > 0;
 
-    /// <summary>rpm: эпоха («(none)» — нет), исходный пакет (*.src.rpm), производитель; dpkg: исходный пакет.</summary>
+    /// <summary>rpm: эпоха («(none)» — нет), исходный пакет (*.src.rpm), производитель; dpkg: исходный пакет; apk: origin.</summary>
     public string PackageEpoch { get; init; } = "";
     public string SourcePackage { get; init; } = "";
     public string Vendor { get; init; } = "";
@@ -96,10 +96,14 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     /// <summary>По строке на CVE; не сверялось — почему.</summary>
     public string CveTooltip => CveLevel switch
     {
-        "now" => string.Join("\n", Cves.Select(c => c.Line)),
+        "now" => string.Join("\n", Cves.Select(c => c.Line)) + Src("\n"),
+        "ok" => "Срочных CVE нет" + Src(" · "),
+        "none" when CveFailed => "CVE не проверены: " + CveNote + Src(" · "),
         "none" when CveNote.Length > 0 => "CVE не сверялись: " + CveNote,
         _ => ""
     };
+
+    private string Src(string sep) => CveSource.Length > 0 ? sep + "источник: " + CveSource : "";
 }
 
 public sealed class ContainerInfo
@@ -288,7 +292,17 @@ public static class VersionsCheck
           fi
           if command -v apk >/dev/null 2>&1; then
             o=$(apk info -W "$f" 2>/dev/null | sed -n 's/.* is owned by //p' | head -n1)
-            if [ -n "$o" ]; then printf '%s\t' "$o"; return; fi
+            if [ -n "$o" ]; then
+              # o = имя-версия-rN; OSV ждёт origin (исходный пакет) и версию отдельно
+              ver=$(printf '%s' "$o" | sed -n 's/^.*-\([0-9][^-]*-r[0-9][0-9]*\)$/\1/p')
+              name=$(printf '%s' "$o" | sed 's/-[0-9][^-]*-r[0-9][0-9]*$//')
+              [ -n "$name" ] || name=$o
+              # origin — из базы apk (у apk 3 нет «apk info -o»)
+              origin=$(awk -v n="$name" '/^$/ {p=""} /^P:/ {p=substr($0,3)} /^o:/ && p==n {print substr($0,3); exit}' /lib/apk/db/installed 2>/dev/null)
+              [ -n "$origin" ] || origin=$name
+              printf '%s\t%s\t\t%s' "$name" "$ver" "$origin"
+              return
+            fi
           fi
           printf '\t'
         }
@@ -300,7 +314,8 @@ public static class VersionsCheck
           printf 'V\t\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(own "$3")"
         }
         b() { command -v "$1" 2>/dev/null; }
-        [ -r /etc/os-release ] && ( . /etc/os-release 2>/dev/null; printf 'O\t\t%s %s\n' "$ID" "$VERSION_ID" )
+        # ID и VERSION_ID — для OSV (Alpine:v3.20, Debian:12, Ubuntu:22.04:LTS); поле 2 — как раньше «id version»
+        [ -r /etc/os-release ] && ( . /etc/os-release 2>/dev/null; printf 'O\t\t%s %s\t%s\t%s\n' "$ID" "$VERSION_ID" "$ID" "$VERSION_ID" )
         if f=$(b nginx); then emit nginx "$("$f" -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p' | head -n1)" "$f"; fi
         for n in httpd apache2; do
           if f=$(b $n); then emit apache "$("$f" -v 2>/dev/null | sed -n 's#.*Apache/\([0-9][0-9.]*\).*#\1#p' | head -n1)" "$f"; fi

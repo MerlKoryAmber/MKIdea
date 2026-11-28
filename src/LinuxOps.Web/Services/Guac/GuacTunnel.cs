@@ -230,7 +230,7 @@ public static partial class GuacTunnel
         // в буфере или уже в хранилище (SMB, NFS, диск)
         if (RecordingStorage.Find(id + (text ? ".txt" : ".guac")) is not { } file) return Results.NotFound();
         // паузы для «пропускать простой» — часть того же просмотра, в аудит отдельно не пишется
-        if (kind == "gaps") return Results.Json(Gaps(file, 5000));
+        if (kind == "gaps") return Results.Json(CachedGaps(file, 5000));
         // как во всём аудите: логин (адрес)
         var who = $"{user.Login} ({Auth.AuthEndpoints.ClientIp(ctx)})";
         audit.Write(who, text ? "запись: скачан текст" : "запись: просмотр", $"{s.Host}, {s.Who}, {s.Start}, сеанс {id}");
@@ -263,6 +263,32 @@ public static partial class GuacTunnel
             if (GuacProtocol.Parse(instr) is { Count: > 0 } p && WatcherOps.Contains(p[0])) res.Append(instr);
         }
         return res.ToString();
+    }
+
+    // ---------- кэш пауз (хвост 0.7.8) ----------
+
+    private const int GapsCacheMax = 200;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<List<long[]>>> GapsCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Паузы записи считаются чтением всего файла — для RDP-записей в гигабайты это долго, а проигрыватель спрашивает их
+    /// при каждом открытии. Кэш в памяти по пути, размеру и времени изменения: идущая запись растёт — пересчёт,
+    /// готовая — один раз; два открытия сразу считают один раз (Lazy). Больше GapsCacheMax — кэш сбрасывается целиком.
+    /// </summary>
+    private static List<long[]> CachedGaps(string file, long minGapMs)
+    {
+        FileInfo fi;
+        try { fi = new FileInfo(file); }
+        catch { return Gaps(file, minGapMs); }
+        var key = $"{file}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}|{minGapMs}";
+        if (GapsCache.Count > GapsCacheMax) GapsCache.Clear();
+        var lazy = GapsCache.GetOrAdd(key, _ => new Lazy<List<long[]>>(() => Gaps(file, minGapMs)));
+        try { return lazy.Value; }
+        catch
+        {
+            GapsCache.TryRemove(key, out _); // ошибку чтения не запоминаем
+            throw;
+        }
     }
 
     /// <summary>

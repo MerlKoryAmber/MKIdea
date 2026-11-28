@@ -1,9 +1,14 @@
 # LinuxOps — CURRENT
 
-**Версия:** 0.3.55
+**Версия:** 0.3.56
 
 ## Отложено
 - **LinuxOps Web** — начат в ветке `feature/linuxops-web`: 0.1.0 (ядро, Inventory, Actions, «Версии ПО» с CVE, «Обновить отмеченное», аудит) — `docs/linuxops.web/CURRENT.md`. Дальше нужен стенд — ВМ AlmaLinux 10 (2 vCPU, 4 ГБ, 40 ГБ) с доступом root по ключу. План — `docs/linuxops/PLAN-web.md`.
+
+## 0.3.56
+- **Пакеты Alpine / Debian / Ubuntu в «Версиях ПО» сверяются с OSV.dev** — ядро общее с LinuxOps Web 0.7.15. На хосте и в контейнерах; ecosystem — по `ID` / `VERSION_ID` os-release (`Alpine:v3.21`, `Debian:13`, `Ubuntu:24.04:LTS`), имя — исходный пакет (dpkg source, apk origin). Оценка CVSS — по вектору из OSV, NVD — только если вектора нет. Раньше Debian / Ubuntu — «не сверялись», Alpine — по NVD.
+- Скрипт «Версий ПО»: у пакетов apk имя и версия — раздельно (было «nginx-1.27.5-r1» одной строкой), в строке `O` — ещё `ID` и `VERSION_ID` (поле 2 прежнее).
+- Описания встроенных «Версии ПО», «Прокси: проверить», «Прокси: прописать» сокращены.
 
 ## 0.3.55
 - **PowerShell: скрипты в UTF-16 без BOM открываются правильно.** Замечание владельца по `New-VeeamVCenterRole.ps1`: код уезжал в консоль «через жопу», а `#` не был комментарием ни при F5, ни при F8.

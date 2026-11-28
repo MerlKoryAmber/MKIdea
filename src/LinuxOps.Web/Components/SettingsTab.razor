@@ -123,7 +123,7 @@ else
 
             case "rec":
                 <div class="section-title">Одновременные сеансы</div>
-                <div class="muted small" style="margin-bottom:6px">Сколько терминалов, RDP и консолей PowerShell может быть открыто у одного человека сразу — во всех окнах браузера вместе. Просмотр чужого сеанса не считается. 0 — без предела.</div>
+                <div class="muted small" style="margin-bottom:6px">Терминалов, RDP и консолей PowerShell у одного человека во всех окнах. 0 — без предела.</div>
                 <div class="wrap" style="margin-bottom:16px">
                     <label class="small" style="margin-right:8px">Не больше на человека</label>
                     <input class="input" type="number" min="0" max="1000" @bind="_sessLimit" style="width:100px" />
@@ -131,7 +131,7 @@ else
                     <span class="muted small" style="margin-left:8px">@_sessMsg</span>
                 </div>
                 <div class="section-title">Записи</div>
-                <div class="muted small" style="margin-bottom:6px">Терминал и RDP пишутся всегда. Чистка — раз в час: сначала старше срока, потом самые старые, пока каталог не уложится в объём. Идущий сеанс не трогается. 0 — без ограничения.</div>
+                <div class="muted small" style="margin-bottom:6px">Чистка раз в час: старше срока и сверх объёма. 0 — без ограничения.</div>
                 <div class="form-grid">
                     <label>Хранить, дней</label><input class="input" type="number" min="0" @bind="_recDays" style="width:100px" />
                     <label>Не больше, ГБ</label><input class="input" type="number" min="0" step="0.01" @bind="_recGb" style="width:100px" />
@@ -310,7 +310,7 @@ else
         }
 
         <div class="section-title" style="margin-top:18px">Назначения — кто, с какой ролью, на что</div>
-        <div class="muted small" style="margin-bottom:6px">На папку — действует на всё внутри. Админам удобнее — правой кнопкой по папке или хосту в Inventory → «Доступ…».</div>
+        <div class="muted small" style="margin-bottom:6px">На папку — действует на всё внутри.</div>
         <table class="grid">
             <thead><tr><th>Кто</th><th>Роль</th><th>На что</th><th style="width:32px"></th></tr></thead>
             <tbody>

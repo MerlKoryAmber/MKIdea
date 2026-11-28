@@ -40,7 +40,7 @@ public static class BuiltinActions
             Id = "proxy-check",
             ReadOnly = true,
             Name = "Прокси: проверить",
-            Description = "Что прописано (apt / dnf / zypper, окружение) и доступен ли репозиторий",
+            Description = "Что прописано и доступен ли репозиторий",
             BuiltIn = true,
             Privilege = "user",
             TimeoutSeconds = 60,
@@ -51,7 +51,7 @@ public static class BuiltinActions
             Id = "versions-check",
             ReadOnly = true,
             Name = "Версии ПО: nginx, PHP… и контейнеры",
-            Description = "nginx, Apache, PHP, OpenSSL, OpenSSH, MySQL/MariaDB, PostgreSQL, Redis, Node.js, Java, Python — на хосте и в контейнерах docker / podman; пакеты — есть ли обновление (в т. ч. безопасности), остальное — поддерживается ли ветка; незакрытые CVE — что закрыть сейчас. Ничего не меняет",
+            Description = "Версии ПО на хосте и в контейнерах, обновления и срочные CVE",
             BuiltIn = true,
             TimeoutSeconds = 300,
             Distros = new List<string> { "any" },
@@ -61,17 +61,13 @@ public static class BuiltinActions
                 {
                     Name = VersionsCheck.ViaPcParam, Kind = "bool", Default = "нет",
                     Label = $"Списки обновлений — через {RunPlace.Here} (туннель SSH)",
-                    Hint = $"Для хостов без интернета. На время проверки хост получает выход в интернет через {RunPlace.Here} и его прокси (только порты 80 и 443), " +
-                           $"в журналах прокси трафик будет от {RunPlace.ProxyOwner}. Такой туннель могут заметить SIEM / EDR — включайте по согласованию с ИБ. " +
-                           "Без галки: репозитории — напрямую с хоста, не ответили за 60 с — кэш хоста."
+                    Hint = "Для хостов без интернета; только порты 80 и 443. Туннель могут заметить SIEM / EDR — по согласованию с ИБ."
                 },
                 new()
                 {
                     Name = CveCheck.Param, Kind = "bool", Default = "да",
                     Label = $"Сверить с базами уязвимостей (CVE) — с {RunPlace.OfHere}",
-                    Hint = "Пакеты CentOS / RHEL / Rocky / Alma — по базе Red Hat (с учётом перенесённых исправлений), сборки разработчика и контейнеры — по NVD; " +
-                           $"срочность — CISA KEV и EPSS. Нужен интернет на {RunPlace.AtHere} (через его прокси). Наружу уходят только имена пакетов, версии и номера CVE — " +
-                           "не адреса и не имена хостов. Ответы баз хранятся сутки."
+                    Hint = "Базы: Red Hat, OSV.dev (Alpine / Debian / Ubuntu), NVD. Наружу — только имена пакетов, версии и номера CVE."
                 }
             }
         },
@@ -79,7 +75,7 @@ public static class BuiltinActions
         {
             Id = "proxy-set",
             Name = "Прокси: прописать",
-            Description = "Для обновлений (apt / dnf / zypper) и при желании для окружения, вместо чужого (например, из шаблона ВМ); затем проверка через обновление списков пакетов",
+            Description = "Прописать прокси для apt / dnf / zypper и проверить",
             BuiltIn = true,
             Destructive = true,
             TimeoutSeconds = 300,

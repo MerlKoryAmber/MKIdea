@@ -65,7 +65,7 @@ public sealed class UiDialogs
         var d = new UiDialog
         {
             Kind = "params", Title = title, Actions = actions.Where(a => a.Parameters.Count > 0).ToList(),
-            Hint = hint.Length > 0 ? hint : "Значения передаются в скрипт как есть. Последние запоминаются до закрытия страницы."
+            Hint = hint
         };
         foreach (var a in d.Actions)
         foreach (var p in a.Parameters)

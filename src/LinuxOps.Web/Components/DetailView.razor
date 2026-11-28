@@ -44,7 +44,7 @@
                                     <div class="note" title="@i.Note">@i.Note</div>
                                 }
                             </td>
-                            <td>
+                            <td title="@(i.CveLevel == "ok" ? i.CveTooltip : null)">
                                 @if (i.CveLevel == "now")
                                 {
                                     <div class="cve-cell" title="@i.CveTooltip">

@@ -31,8 +31,9 @@ public sealed record CveHit(string Id, double Score, bool Network, bool Kev, dou
 /// <summary>
 /// Сверка «Версий ПО» с базами уязвимостей — с ПК оператора (через его системный прокси), на хосты ничего не ставится.
 /// Пакеты RHEL / CentOS (в т. ч. Stream) / Rocky / Alma / Oracle — база Red Hat: исправления переносятся в старые номера,
-/// поэтому сравнивается сборка rpm с той, где Red Hat закрыл CVE. Сборки разработчика (контейнеры, nginx.org, вручную) —
-/// NVD по номеру версии. Срочность — CISA KEV (атакуют на практике) и EPSS (вероятность атаки за 30 дней).
+/// поэтому сравнивается сборка rpm с той, где Red Hat закрыл CVE. Пакеты Alpine / Debian / Ubuntu — OSV.dev (данные
+/// дистрибутивов). Сборки разработчика (контейнеры без пакета дистрибутива, nginx.org, вручную) — NVD по номеру версии.
+/// Срочность — CISA KEV (атакуют на практике) и EPSS (вероятность атаки за 30 дней).
 /// Наружу уходят только имена пакетов, номера версий и CVE; адреса и имена хостов — нет. Ответы хранятся сутки.
 /// </summary>
 public static partial class CveCheck
@@ -145,7 +146,7 @@ public static partial class CveCheck
     // ---------- как сверять строку ----------
 
     private sealed record PlanInfo(string Kind, string Key, string Source, string Why, string Src = "", int El = 0,
-        Evr Installed = default, string Product = "", string Version = "");
+        Evr Installed = default, string Product = "", string Version = "", string Eco = "");
 
     private static readonly string[] RhVendors = { "Red Hat", "CentOS", "Rocky", "AlmaLinux", "Oracle", "CloudLinux" };
 
@@ -167,10 +168,11 @@ public static partial class CveCheck
                 return new PlanInfo("none", "", "", $"пакет дистрибутива {OsText(r, i)} — база уязвимостей для него не подключена");
             // nginx.org, remi и т. п. — версия разработчика
         }
-        else if (i.FromPackage && i.PackageVersion.Length > 0 && DebianBackport().IsMatch(i.PackageVersion))
+        else if (i.FromPackage && IsOsvDistroPackage(i))
         {
+            if (TryOsvPlan(r, i, out var osv)) return osv;
             return new PlanInfo("none", "", "",
-                $"пакет {OsText(r, i)} ({i.PackageVersion}) — исправления переносятся без смены версии, база Debian / Ubuntu пока не подключена");
+                $"пакет {OsText(r, i)} ({PkgVer(i)}) — не удалось сопоставить с базой OSV (нет ID/VERSION_ID дистрибутива или имени исходного пакета)");
         }
 
         if (!NvdCpes.ContainsKey(i.Product))
@@ -180,6 +182,17 @@ public static partial class CveCheck
         var p = i.Product == "php-fpm" ? "php" : i.Product;
         return new PlanInfo("nvd", $"nvd|{p}|{v}", $"NVD по версии разработчика {i.Version}", "", Product: p, Version: v);
     }
+
+    /// <summary>Пакет Debian/Ubuntu (debNu / ubuntu в версии) или Alpine (-rN).</summary>
+    private static bool IsOsvDistroPackage(VersionItem i)
+    {
+        var ver = PkgVer(i);
+        if (ver.Length == 0) return false;
+        return DebianBackport().IsMatch(ver) || AlpineRelease().IsMatch(ver);
+    }
+
+    private static string PkgVer(VersionItem i) =>
+        i.PackageVersion.Length > 0 ? i.PackageVersion : i.Package;
 
     private static bool LooksUpstreamVendor(string vendor) =>
         vendor.Contains("nginx", StringComparison.OrdinalIgnoreCase) || vendor.Contains("Remi", StringComparison.OrdinalIgnoreCase)
@@ -202,6 +215,7 @@ public static partial class CveCheck
         var open = new List<(string Id, double Score, bool Net, string Title, string Fix, Evr FixEvr)>();
         string error;
         if (p.Kind == "rh") error = await RedHat(p, open, ctx);
+        else if (p.Kind == "osv") error = await Osv(p, open, ctx);
         else error = await Nvd(p, open, ctx);
 
         var epss = await Epss(open.Where(o => !kev.Contains(o.Id) && !(o.Net && o.Score >= ScoreNow)).Select(o => o.Id), ctx);
@@ -584,8 +598,8 @@ public static partial class CveCheck
     private static readonly SemaphoreSlim NvdGate = new(1);
     private static DateTime _nvdLast = DateTime.MinValue;
 
-    /// <summary>Ответ из кэша (не старше суток) или из сети; сеть не ответила — устаревший кэш с пометкой.</summary>
-    private static async Task<Fetched> Get(string key, string url, Ctx ctx, bool nvd = false)
+    /// <summary>Ответ из кэша (не старше суток) или из сети; сеть не ответила — устаревший кэш с пометкой. postBody — POST (OSV querybatch).</summary>
+    private static async Task<Fetched> Get(string key, string url, Ctx ctx, bool nvd = false, string? postBody = null)
     {
         var file = Path.Combine(CacheDir, Safe(key) + ".json");
         var fi = new FileInfo(file);
@@ -598,7 +612,9 @@ public static partial class CveCheck
         string error;
         try
         {
-            var body = nvd ? await GetNvd(url, ctx.Token) : await GetText(url, ctx.Token);
+            var body = nvd ? await GetNvd(url, ctx.Token)
+                : postBody is not null ? await PostText(url, postBody, ctx.Token)
+                : await GetText(url, ctx.Token);
             // ответ не JSON (страница прокси, ошибка шлюза с кодом 200) — это сбой связи, в кэш на сутки не класть
             if (!IsJson(body)) throw new IOException("ответ базы не JSON (прокси или страница ошибки)");
             try
@@ -629,6 +645,14 @@ public static partial class CveCheck
     private static async Task<string> GetText(string url, CancellationToken ct)
     {
         using var resp = await Http.GetAsync(url, ct);
+        resp.EnsureSuccessStatusCode();
+        return await resp.Content.ReadAsStringAsync(ct);
+    }
+
+    private static async Task<string> PostText(string url, string json, CancellationToken ct)
+    {
+        using var content = new StringContent(json, Encoding.UTF8, "application/json");
+        using var resp = await Http.PostAsync(url, content, ct);
         resp.EnsureSuccessStatusCode();
         return await resp.Content.ReadAsStringAsync(ct);
     }

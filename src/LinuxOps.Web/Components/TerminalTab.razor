@@ -51,7 +51,7 @@
                 <div class="conn-empty" @onclick:stopPropagation="true">
                     <form class="rdp-login" @onsubmit="RdpGo" @onsubmit:preventDefault="true">
                         <div class="section-title" style="margin-bottom:4px">RDP: @rt.Host.Config.Title</div>
-                        <div class="muted small" style="margin-bottom:10px">Своя доменная учётная запись. Пароль уходит только на этот хост и нигде не сохраняется.</div>
+                        <div class="muted small" style="margin-bottom:10px">Своя доменная учётная запись; пароль не сохраняется.</div>
                         <div class="lbl">Учётная запись</div>
                         <input class="input" @bind="_rdpLogin" @bind:event="oninput" placeholder="@(_rdpDomain.Length > 0 ? $"логин — домен {_rdpDomain} подставится сам" : "DOMAIN\\user или user@domain")" autocomplete="username" />
                         <div class="muted small" style="margin-top:4px;min-height:16px">@RdpHow</div>

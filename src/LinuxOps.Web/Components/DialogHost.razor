@@ -54,7 +54,7 @@
                                 }
                             }
                         }
-                        <div class="muted small">@d.Hint</div>
+                        @if (d.Hint.Length > 0) { <div class="muted small">@d.Hint</div> }
                     </div>
                     <div class="window-buttons">
                         <button class="btn" style="width:100px" @onclick="() => d.Result.TrySetResult(false)">Отмена</button>
