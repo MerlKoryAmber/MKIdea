@@ -297,7 +297,8 @@ public sealed partial class WebSession : IDisposable
         RunStatus = "";
     }
 
-    private void Warn(string text)
+    /// <summary>Предупреждение строкой WARN в результатах Actions (там всплывашка скрыта) и всплывашкой на других вкладках.</summary>
+    public void Warn(string text)
     {
         var row = PlanRunner.MakeRow("WARN", "система", text, text, ok: true);
         Results.Add(row);

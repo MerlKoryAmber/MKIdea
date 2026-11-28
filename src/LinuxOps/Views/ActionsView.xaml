@@ -23,26 +23,30 @@
                   <ColumnDefinition Width="*"/>
                   <ColumnDefinition Width="Auto"/>
                   <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="Хосты и vCenter" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
                 <Button Grid.Column="1" Content="Опросить" Style="{StaticResource Btn}" Height="28" MinWidth="88"
-                        Padding="10,0" Margin="8,0,10,0" ToolTip="Хосты — SSH: дистрибутив и статус; vCenter — доступность порта 443"
+                        Padding="10,0" Margin="8,0,6,0" ToolTip="Хосты — SSH: дистрибутив и статус; vCenter — доступность порта 443"
                         Command="{Binding ProbeCommand}"/>
-                <TextBlock Grid.Column="2" VerticalAlignment="Center"
+                <!-- окна, которым нужен ввод под хост; в один ряд кнопками уже не помещались -->
+                <Button Grid.Column="2" Content="Инструменты ▾" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,10,0"
+                        ToolTip="Пользователи и смена IP — в отдельных окнах" Click="Tools_Click">
+                  <Button.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="Добавить пользователя…" Command="{Binding AddUserCommand}"/>
+                      <MenuItem Header="Закрыть доступ…" Command="{Binding CloseAccessCommand}"
+                                ToolTip="Заблокировать, отозвать ключ или удалить учётную запись на отмеченных хостах. Там же — «Открыть доступ»."/>
+                      <MenuItem Header="{Binding BaseUsersText}" Command="{Binding OpenBaseUsersCommand}"/>
+                      <Separator/>
+                      <MenuItem Header="Сменить IP…" Command="{Binding ChangeHostIpCommand}"
+                                ToolTip="Один отмеченный хост Linux, с авто-откатом."/>
+                    </ContextMenu>
+                  </Button.ContextMenu>
+                </Button>
+                <TextBlock Grid.Column="3" VerticalAlignment="Center"
                            Foreground="{DynamicResource MutedBrush}" FontSize="12" Text="{Binding HostsSelectedText}"/>
               </Grid>
-              <WrapPanel Orientation="Horizontal" Margin="0,8,0,0">
-                <Button Content="Добавить пользователя" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
-                        Command="{Binding AddUserCommand}"/>
-                <Button Content="Закрыть доступ" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
-                        ToolTip="Заблокировать, отозвать ключ или удалить учётную запись на отмеченных хостах. Там же — «Открыть доступ»."
-                        Command="{Binding CloseAccessCommand}"/>
-                <Button Content="{Binding BaseUsersText}" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
-                        Command="{Binding OpenBaseUsersCommand}"/>
-                <Button Content="Сменить IP…" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
-                        ToolTip="Сменить IPv4 одного отмеченного хоста Linux (с авто-откатом)."
-                        Command="{Binding ChangeHostIpCommand}"/>
-              </WrapPanel>
             </StackPanel>
           </Border>
           <Border DockPanel.Dock="Bottom" Padding="16,10" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0">

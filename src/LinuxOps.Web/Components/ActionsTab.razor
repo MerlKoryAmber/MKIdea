@@ -5,20 +5,11 @@
     <section class="surface">
         <div class="surface-header">
             <div class="row">
-                <span class="section-title grow">Хосты и vCenter</span>
-                <button class="btn sm" style="margin:0 10px 0 8px" title="Хосты — SSH: дистрибутив и статус" @onclick="Probe" disabled="@(_probing || !S.Can(Perm.RunCheck))">Опросить</button>
+                <span class="section-title grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0" title="Хосты и vCenter">Хосты и vCenter</span>
+                <button class="btn sm" style="margin:0 6px 0 8px" title="Хосты — SSH: дистрибутив и статус" @onclick="Probe" disabled="@(_probing || !S.Can(Perm.RunCheck))">Опросить</button>
+                <button class="btn sm" style="margin-right:10px" title="Пользователи, эталон, смена IP — в отдельных окнах"
+                        @onclick="e => _toolsMenu = (e.ClientX, e.ClientY)">Инструменты ▾</button>
                 <span class="muted small">@S.HostsSelectedText</span>
-            </div>
-            <div class="wrap" style="margin-top:8px">
-                <button class="btn sm" @onclick="AddUser" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))">Добавить пользователя</button>
-                <button class="btn sm" @onclick="CloseAccess" disabled="@(S.IsRunning || !S.Can(Perm.RunApply) || !S.SelectedHosts.Any())"
-                        title="Заблокировать, отозвать ключ или удалить учётку на отмеченных хостах; там же — «Открыть доступ»">Закрыть доступ</button>
-                <button class="btn sm" @onclick="BaseUsers" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
-                        title="Список учёток, которые ставятся на отмеченные хосты одной кнопкой">Базовые пользователи (@_baseCount)</button>
-                <button class="btn sm" @onclick="Baseline" disabled="@(S.IsRunning || !S.CanOpenBaseline)"
-                        title="Снять эталон с хоста и сравнить другие с ним">Эталон</button>
-                <button class="btn sm" @onclick="ChangeIp" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
-                        title="Сменить IPv4 одного отмеченного хоста Linux (с авто-откатом)">Сменить IP…</button>
             </div>
         </div>
         <div class="scroll tree-wrap">
@@ -102,6 +93,23 @@
     </section>
 </div>
 
+@if (_toolsMenu is { } tm)
+{
+    <div class="ctx-overlay" @onclick="() => _toolsMenu = null" @oncontextmenu="() => _toolsMenu = null" @oncontextmenu:preventDefault="true"></div>
+    <div class="ctx-menu" style="left:min(@Px(tm.X)px, calc(100vw - 250px));top:min(@Px(tm.Y + 12)px, calc(100vh - 210px))">
+        <button @onclick="() => ToolDo(AddUser)" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))">Добавить пользователя…</button>
+        <button @onclick="() => ToolDo(CloseAccess)" disabled="@(S.IsRunning || !S.Can(Perm.RunApply) || !S.SelectedHosts.Any())"
+                title="Заблокировать, отозвать ключ или удалить учётку на отмеченных хостах">Закрыть доступ…</button>
+        <button @onclick="() => ToolDo(BaseUsers)" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
+                title="Учётки, которые ставятся на отмеченные хосты одной кнопкой">Базовые пользователи (@_baseCount)…</button>
+        <hr />
+        <button @onclick="() => ToolDo(Baseline)" disabled="@(S.IsRunning || !S.CanOpenBaseline)"
+                title="Снять эталон с хоста и сравнить с ним другие">Эталон…</button>
+        <button @onclick="() => ToolDo(ChangeIp)" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
+                title="Один отмеченный хост Linux, с авто-откатом">Сменить IP…</button>
+    </div>
+}
+
 @if (_cardMenu is { } cm)
 {
     <div class="ctx-overlay" @onclick="() => _cardMenu = null" @oncontextmenu="() => _cardMenu = null" @oncontextmenu:preventDefault="true"></div>
@@ -129,6 +137,15 @@
     private static string Px(double v) => Math.Max(4, v).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
 
     private void ShowCardMenu(MouseEventArgs e, ActionItemView a) => _cardMenu = (a, e.ClientX, e.ClientY);
+
+    /// <summary>«Инструменты ▾»: окна, которым нужен ввод под хост (не пакетные действия каталога).</summary>
+    private (double X, double Y)? _toolsMenu;
+
+    private async Task ToolDo(Func<Task> act)
+    {
+        _toolsMenu = null;
+        await act();
+    }
 
     private async Task CardDo(Func<Task> act)
     {
@@ -243,7 +260,7 @@
         var hosts = S.SelectedHosts.Where(h => !h.IsWindows).ToList();
         if (hosts.Count != 1)
         {
-            S.ShowNotice("Отметьте ровно один хост Linux.");
+            S.Warn("Отметьте ровно один хост Linux.");
             return;
         }
         var d = new UiDialog { Kind = "changeip", Title = "Сменить IP", Targets = hosts };

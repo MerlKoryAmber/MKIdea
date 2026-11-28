@@ -55,6 +55,16 @@ public partial class ActionsView : UserControl
     /// Как в проводнике: щелчок (и по галке тоже) — в плане только это действие, повторный щелчок по единственному — снять.
     /// Ctrl — добавить или убрать одно, Shift — диапазон от предыдущего щелчка. Двойной щелчок — «Изменить», план не меняется.
     /// </summary>
+    /// <summary>«Инструменты ▾» — меню по левой кнопке, под кнопкой.</summary>
+    private void Tools_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { ContextMenu: { } menu } btn) return;
+        menu.DataContext = btn.DataContext; // открытое вручную меню само DataContext не берёт
+        menu.PlacementTarget = btn;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
     private void Card_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         if (ItemOf(sender) is not { } item || _vm is null) return;
