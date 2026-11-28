@@ -12,9 +12,9 @@
     <!-- Common Controls 6 для окон встроенного RDP-клиента (см. app.manifest). -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <Version>0.3.57</Version>
-    <AssemblyVersion>0.3.56.0</AssemblyVersion>
-    <FileVersion>0.3.56.0</FileVersion>
-    <InformationalVersion>0.3.56</InformationalVersion>
+    <AssemblyVersion>0.3.57.0</AssemblyVersion>
+    <FileVersion>0.3.57.0</FileVersion>
+    <InformationalVersion>0.3.57</InformationalVersion>
     <Company>Merl</Company>
     <Product>LinuxOps</Product>
     <AssemblyTitle>LinuxOps</AssemblyTitle>
