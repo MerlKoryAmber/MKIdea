@@ -42,6 +42,7 @@
             case "inventory" when S.Can(Perm.HostsEdit): <InventoryTab S="S" />; break;
             case "actions": <ActionsTab S="S" />; break;
             case "fleet": <FleetTab S="S" />; break;
+            case "reports": <ReportsTab S="S" />; break;
             case "settings": <SettingsTab S="S" />; break;
         }
         @* Сеансы (терминалы, RDP, PowerShell, Files с открытой правкой, просмотр и проигрывание в History) живут при смене вкладки: однажды открытая
@@ -92,19 +93,25 @@
     private static readonly (string Key, string Text)[] Tabs =
     {
         ("inventory", "Inventory"), ("actions", "Actions"), ("fleet", "Vulnerabilities"), ("ssh", "SSH Files"),
-        ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("history", "History")
+        ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("history", "History"),
+        ("reports", "Reports")
     };
 
     private IEnumerable<(string Key, string Text)> VisibleTabs =>
-        Tabs.Where(t => S.Can(Perm.HostsView) && t.Key switch
+        Tabs.Where(t => t.Key switch
         {
-            "ssh" => S.Can(Perm.FilesRead),
-            "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp),
-            "browser" => S.Can(Perm.Browser),
-            "powershell" => S.Can(Perm.Vcenter),
-            "fleet" => S.Can(Perm.FleetView),
-            "inventory" => S.Can(Perm.HostsEdit),
-            _ => true
+            // Reports — сводки: достаточно любого из прав разделов (даже без HostsView, напр. только аудит)
+            "reports" => S.Can(Perm.FleetView) || S.Can(Perm.HostsView) || S.Can(Perm.AuditView),
+            _ => S.Can(Perm.HostsView) && t.Key switch
+            {
+                "ssh" => S.Can(Perm.FilesRead),
+                "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp),
+                "browser" => S.Can(Perm.Browser),
+                "powershell" => S.Can(Perm.Vcenter),
+                "fleet" => S.Can(Perm.FleetView),
+                "inventory" => S.Can(Perm.HostsEdit),
+                _ => true
+            }
         });
 
     private static readonly string Version = typeof(WebSession).Assembly.GetName().Version?.ToString(3) ?? "?";

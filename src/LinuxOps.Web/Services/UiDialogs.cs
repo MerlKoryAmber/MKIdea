@@ -52,7 +52,7 @@ public sealed class UiDialogs
 
     // окна-формы своей вкладки: при уходе на другую вкладку закрываются как «Отмена».
     // Вопросы запуска (ключ хоста, пароль, параметры, подтверждения) не трогаем — их ждёт идущий план.
-    private static readonly HashSet<string> TabForms = ["access", "baseusers", "adduser", "action", "host", "winhost", "folder"];
+    private static readonly HashSet<string> TabForms = ["access", "baseusers", "adduser", "action", "host", "winhost", "folder", "baseline", "changeip"];
 
     /// <summary>Сменили вкладку — закрыть открытые формы вкладки (результат null, как «Отмена»).</summary>
     public void CancelTabForms()

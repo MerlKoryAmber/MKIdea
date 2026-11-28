@@ -24,6 +24,7 @@
 - `PlanRunner` — план параллельно (до 4 хостов), отмена и прогресс
 - `UserProvisioning` + `AddUserWindow` — учётка на отмеченных хостах; с ключом и sudo — `/etc/sudoers.d/linuxops-<логин>` NOPASSWD, без ключа — группа sudo/wheel
 - `UserListStore` + `UserListWindow` — базовый список пользователей
+- `ChangeIp` (Core, общий с Web) + `ChangeIpWindow` — «Сменить IP…» в Actions (команда `ChangeHostIp`): один отмеченный хост Linux, проверка, смена с таймером отката на хосте, переподключение, адрес в Inventory и `known_hosts`
 - `AppSession` — общий Inventory: `Hosts`, `VCenters`, `WindowsHosts`, `Folders` (плоские списки; папка — `FolderId` у ресурса), событие `TreeChanged`; `Items` — для Actions (Linux + vCenter), `AllItems` — всё, `ConnectItems` — Linux + Windows
 - `IInventoryItem` (`HostConfig`, `VCenterProfile`, `WindowsHost`), `HostFolder`; `InventoryTree` (`FolderNode` / `ItemNode`) + `ResourceTree` — одно дерево на все вкладки (`Scope`: All / Actions / Linux / Connect): папки, галочки, поиск, перетаскивание
 - `HostDialogs` — добавить / изменить / дублировать / удалить ресурс и папку; `VCenterEditWindow`, `WindowsHostEditWindow`

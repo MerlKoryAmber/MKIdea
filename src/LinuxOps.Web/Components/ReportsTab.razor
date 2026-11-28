@@ -1,0 +1,172 @@
+@* Вкладка Reports: сводка по парку (HTML/CSV) на странице, без окна. *@
+@inject WebStore Store
+@inject AuditLog Audit
+@inject IJSRuntime JS
+
+<div class="page single">
+    <section class="surface">
+        <div class="surface-header">
+            <div class="grow">
+                <div class="section-title">Reports</div>
+                <div class="muted small" style="margin-top:2px">Сводка по уже сохранённым данным — без обращений к хостам.</div>
+            </div>
+        </div>
+        <div class="reports">
+            <div class="reports-form">
+                <div class="strong" style="margin-bottom:2px">Охват</div>
+                <select class="input" @bind="_folderId" style="width:100%">
+                    <option value="">Всё, что видно</option>
+                    @foreach (var (id, path) in FolderOptions)
+                    {
+                        <option value="@id">@path</option>
+                    }
+                </select>
+                <div class="muted small" style="margin:2px 0 10px">Папка — вместе с вложенными.</div>
+
+                <div class="strong" style="margin-bottom:2px">Период</div>
+                <div class="wrap" style="gap:14px;margin-bottom:4px">
+                    <label class="check"><input type="radio" name="rp" checked="@(_days == 7)" @onchange="() => _days = 7" /> 7 дней</label>
+                    <label class="check"><input type="radio" name="rp" checked="@(_days == 30)" @onchange="() => _days = 30" /> 30 дней</label>
+                    <label class="check"><input type="radio" name="rp" checked="@(_days == 90)" @onchange="() => _days = 90" /> 90 дней</label>
+                </div>
+                <div class="muted small" style="margin:0 0 10px">Для разделов «Запуски» и «Сеансы».</div>
+
+                <div class="strong" style="margin-bottom:4px">Разделы</div>
+                @if (CanHosts)
+                {
+                    <label class="check" style="display:block;margin-bottom:4px">
+                        <input type="checkbox" @bind="_hosts" /> Хосты и уязвимости
+                    </label>
+                }
+                @if (CanRuns)
+                {
+                    <label class="check" style="display:block;margin-bottom:4px">
+                        <input type="checkbox" @bind="_runs" /> Запуски
+                    </label>
+                }
+                @if (CanSessions)
+                {
+                    <label class="check" style="display:block;margin-bottom:4px">
+                        <input type="checkbox" @bind="_sessions" /> Сеансы
+                    </label>                }
+
+                <button class="btn primary" style="width:100%;margin-top:12px" @onclick="Show" disabled="@_busy">Показать</button>
+                <div class="row" style="gap:8px;margin-top:8px">
+                    <button class="btn grow" @onclick="() => Save(true)" disabled="@_busy">Скачать HTML</button>
+                    <button class="btn grow" @onclick="() => Save(false)" disabled="@_busy">Скачать CSV</button>
+                </div>
+                @if (_error.Length > 0) { <div class="error" style="margin-top:8px">@_error</div> }
+            </div>
+            <div class="reports-preview">
+                <div class="section-title" style="margin-bottom:6px">Предпросмотр</div>
+                @if (_previewHtml.Length > 0)
+                {
+                    <iframe class="reports-frame" sandbox title="Предпросмотр отчёта" srcdoc="@_previewHtml"></iframe>
+                }
+                else
+                {
+                    <div class="muted small">Нажмите «Показать».</div>
+                }
+            </div>
+        </div>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+
+    private string _folderId = "", _error = "", _previewHtml = "";
+    private int _days = 30;
+    private bool _hosts, _runs, _sessions, _busy;
+
+    private bool CanHosts => S.Can(Perm.FleetView);
+    private bool CanRuns => S.Can(Perm.HostsView);
+    private bool CanSessions => S.Can(Perm.AuditView);
+
+    private List<(string Id, string Path)> FolderOptions =>
+        S.Folders.Select(f => (f.Id, S.FolderPath(f.Id)))
+            .OrderBy(x => x.Item2, StringComparer.CurrentCultureIgnoreCase).ToList();
+
+    protected override void OnInitialized()
+    {
+        _hosts = CanHosts;
+        _runs = CanRuns;
+        _sessions = false;
+    }
+
+    private FleetReport.Data? BuildData()
+    {
+        _error = "";
+        var hosts = CanHosts && _hosts;
+        var runs = CanRuns && _runs;
+        var sessions = CanSessions && _sessions;
+        if (!hosts && !runs && !sessions)
+        {
+            _error = "Выберите хотя бы один раздел.";
+            return null;
+        }
+
+        var scope = _folderId.Length == 0 ? "всё" : S.FolderPath(_folderId);
+        var req = new FleetReport.Request
+        {
+            Who = S.Who,
+            At = DateTime.Now,
+            FolderId = _folderId,
+            ScopeLabel = scope,
+            Days = _days,
+            Hosts = hosts,
+            Runs = runs,
+            Sessions = sessions
+        };
+        var since = req.At.AddDays(-req.Days);
+        return FleetReport.Build(
+            req,
+            S.Hosts.ToList(),
+            S.Folders,
+            (perm, h) => S.CanOn(perm, h),
+            S.Can,
+            S.FolderPath,
+            Store.LoadFleet(),
+            Store.LoadHistory(int.MaxValue),
+            req.Sessions ? Store.LoadSessionsSince(since) : Array.Empty<SessionRow>());
+    }
+
+    private void Show()
+    {
+        _busy = true;
+        try
+        {
+            var data = BuildData();
+            if (data is null) { _previewHtml = ""; return; }
+            _previewHtml = FleetReport.ToHtml(data);
+            // предпросмотр в аудит не пишем — только скачивание
+        }
+        catch (Exception ex)
+        {
+            _error = "Не удалось сформировать: " + ex.Message;
+            _previewHtml = "";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Save(bool html)
+    {
+        _busy = true;
+        try
+        {
+            var data = BuildData();
+            if (data is null) return;
+            var name = data.FileStem + (html ? ".html" : ".csv");
+            var bytes = html ? FleetReport.HtmlBytes(data) : FleetReport.CsvBytes(data);
+            var mime = html ? "text/html;charset=utf-8" : "text/csv;charset=utf-8";
+            await JS.InvokeVoidAsync("lo.saveData", name, mime, Convert.ToBase64String(bytes));
+            Audit.Write(S.Who, "отчёт: сформирован", FleetReport.AuditDetail(data.Request, html ? "html" : "csv"));
+            if (html) _previewHtml = FleetReport.ToHtml(data);
+        }
+        catch (Exception ex)
+        {
+            _error = "Не удалось сформировать: " + ex.Message;
+        }
+        finally { _busy = false; }
+    }
+}

@@ -39,6 +39,34 @@ public static class KnownHostsStore
         }
     }
 
+    /// <summary>Убрать запись (смена IP не удалась — временный отпечаток нового адреса больше не нужен).</summary>
+    public static void Forget(string host, int port)
+    {
+        lock (Gate)
+        {
+            var list = Load();
+            if (list.RemoveAll(x => x.Port == port && string.Equals(x.Host, host, StringComparison.OrdinalIgnoreCase)) > 0)
+                File.WriteAllText(PathFile, JsonSerializer.Serialize(list, JsonOptions));
+        }
+    }
+
+    /// <summary>Перенести отпечаток со старого адреса на новый (смена IP хоста).</summary>
+    public static void Move(string oldHost, int oldPort, string newHost, int newPort)
+    {
+        lock (Gate)
+        {
+            var list = Load();
+            var old = list.FirstOrDefault(x =>
+                x.Port == oldPort && string.Equals(x.Host, oldHost, StringComparison.OrdinalIgnoreCase));
+            if (old is null) return;
+            list.RemoveAll(x =>
+                (x.Port == oldPort && string.Equals(x.Host, oldHost, StringComparison.OrdinalIgnoreCase))
+                || (x.Port == newPort && string.Equals(x.Host, newHost, StringComparison.OrdinalIgnoreCase)));
+            list.Add(new KnownHostRecord { Host = newHost, Port = newPort, Fingerprint = old.Fingerprint });
+            File.WriteAllText(PathFile, JsonSerializer.Serialize(list, JsonOptions));
+        }
+    }
+
     private static List<KnownHostRecord> Load()
     {
         try

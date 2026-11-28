@@ -39,6 +39,9 @@
                         Command="{Binding CloseAccessCommand}"/>
                 <Button Content="{Binding BaseUsersText}" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
                         Command="{Binding OpenBaseUsersCommand}"/>
+                <Button Content="Сменить IP…" Style="{StaticResource Btn}" Height="28" Padding="10,0" Margin="0,0,8,6"
+                        ToolTip="Сменить IPv4 одного отмеченного хоста Linux (с авто-откатом)."
+                        Command="{Binding ChangeHostIpCommand}"/>
               </WrapPanel>
             </StackPanel>
           </Border>

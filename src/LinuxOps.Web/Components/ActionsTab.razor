@@ -15,6 +15,10 @@
                         title="Заблокировать, отозвать ключ или удалить учётку на отмеченных хостах; там же — «Открыть доступ»">Закрыть доступ</button>
                 <button class="btn sm" @onclick="BaseUsers" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
                         title="Список учёток, которые ставятся на отмеченные хосты одной кнопкой">Базовые пользователи (@_baseCount)</button>
+                <button class="btn sm" @onclick="Baseline" disabled="@(S.IsRunning || !S.CanOpenBaseline)"
+                        title="Снять эталон с хоста и сравнить другие с ним">Эталон</button>
+                <button class="btn sm" @onclick="ChangeIp" disabled="@(S.IsRunning || !S.Can(Perm.RunApply))"
+                        title="Сменить IPv4 одного отмеченного хоста Linux (с авто-откатом)">Сменить IP…</button>
             </div>
         </div>
         <div class="scroll tree-wrap">
@@ -226,6 +230,25 @@
         var r = await S.Dialogs.Show(d);
         _baseCount = S.BaseUsersCount;
         if (r is BaseUsersDialog.ApplyThese go) await S.ApplyBaseUsers(go.Logins, hosts);
+    }
+
+    private async Task Baseline()
+    {
+        var d = new UiDialog { Kind = "baseline", Title = "Эталон", Targets = S.SelectedHosts.ToList() };
+        await S.Dialogs.Show(d);
+    }
+
+    private async Task ChangeIp()
+    {
+        var hosts = S.SelectedHosts.Where(h => !h.IsWindows).ToList();
+        if (hosts.Count != 1)
+        {
+            S.ShowNotice("Отметьте ровно один хост Linux.");
+            return;
+        }
+        var d = new UiDialog { Kind = "changeip", Title = "Сменить IP", Targets = hosts };
+        if (await S.Dialogs.Show(d) is not ChangeIpDialog.Go go) return;
+        await S.ChangeIpAsync(hosts[0], go.Probe, go.Request);
     }
 
     private async Task Copy()

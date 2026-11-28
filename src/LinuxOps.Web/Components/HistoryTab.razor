@@ -83,9 +83,12 @@
                         }
                     </div>
                 }
-                @if (_mode != Mode.Sessions || S.Can(Perm.AuditView))
+                @if (_mode == Mode.Sessions && S.Can(Perm.AuditView))
                 {
-                    @if (_mode == Mode.Sessions) { <div class="section-title" style="margin:10px 0 6px">Журнал сеансов</div> }
+                    <SessionSearch @ref="_search" S="S" Selected="_selSess" Active="@(Active && _mode == Mode.Sessions)" OnPick="PickFromSearch" />
+                }
+                else if (_mode != Mode.Sessions)
+                {
                     <table class="grid">
                         @switch (_mode)
                         {
@@ -96,17 +99,6 @@
                                     {
                                         <tr class="@(ReferenceEquals(a, _selAudit) ? "selected" : "")" @onclick="() => _selAudit = a">
                                             <td>@a.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")</td><td>@a.Who</td><td>@a.What</td><td class="ell">@a.Detail</td>
-                                        </tr>
-                                    }
-                                </tbody>
-                                break;
-                            case Mode.Sessions:
-                                <thead><tr><th style="width:140px">Начало</th><th style="width:140px">Конец</th><th style="width:60px">Вид</th><th style="width:160px">Хост</th><th style="width:140px">Кто</th><th>Статус</th></tr></thead>
-                                <tbody>
-                                    @foreach (var s in _sessRows)
-                                    {
-                                        <tr class="@(ReferenceEquals(s, _selSess) ? "selected" : "")" @onclick="() => PickSession(s)">
-                                            <td>@s.Start</td><td>@s.End</td><td>@Kind(s.Protocol, s.Host)</td><td class="ell">@s.Host</td><td class="ell">@s.Who</td><td class="ell" title="@s.Status">@s.Status</td>
                                         </tr>
                                     }
                                 </tbody>
@@ -206,8 +198,8 @@
         // вернулись: списки свежие, выбранная запись и просмотр — как были
         if (_mode == Mode.Sessions)
         {
-            _sessRows = S.Can(Perm.AuditView) ? Store.LoadSessions() : new();
             _live = S.CanSeeLive ? Live.List() : new();
+            _search?.ReloadDefault(returning: true);
         }
         else Reload();
     }
@@ -222,11 +214,11 @@
     private HistoryEntry? _sel;
     private List<AuditRow> _auditRows = new();
     private AuditRow? _selAudit;
-    private List<SessionRow> _sessRows = new();
+    private SessionSearch? _search;
     private SessionRow? _selSess;
     private IJSObjectReference? _mod;
     private DotNetObjectReference<HistoryTab>? _self;
-    private long _position, _duration;
+    private long _position, _duration, _seekWhenLoaded;
     private bool _playing, _loaded, _skip;
     private int _speed = 1;
     private string _recError = "";
@@ -265,8 +257,8 @@
                 _selAudit = null;
                 break;
             case Mode.Sessions:
-                _sessRows = S.Can(Perm.AuditView) ? Store.LoadSessions() : new();
                 _live = S.CanSeeLive ? Live.List() : new();
+                _search?.ReloadDefault();
                 break;
             default:
                 _rows = Store.LoadHistory();
@@ -287,12 +279,15 @@
         _self ??= DotNetObjectReference.Create(this);
     }
 
-    private async Task PickSession(SessionRow s)
+    private Task PickFromSearch((SessionRow Session, long SeekMs) x) => PickSession(x.Session, x.SeekMs);
+
+    private async Task PickSession(SessionRow s, long seekMs = 0)
     {
         await StopWatch();
         _selSess = s;
         _position = _duration = 0;
         _playing = _loaded = false;
+        _seekWhenLoaded = seekMs > 0 ? seekMs : 0;
         _recError = "";
         await Module();
         _skip = await _mod!.InvokeAsync<bool>("skipSaved");
@@ -366,15 +361,23 @@
         if (l.Id == _watchId) await StopWatch();
         await Task.Delay(500);
         _live = Live.List();
-        if (S.Can(Perm.AuditView)) _sessRows = Store.LoadSessions();
+        if (S.Can(Perm.AuditView)) _search?.ReloadDefault();
     }
 
     private static string Time(long ms) => TimeSpan.FromMilliseconds(ms).ToString(ms >= 3600000 ? @"h\:mm\:ss" : @"m\:ss");
 
     [JSInvokable]
-    public Task OnRecProgress(long position, long duration, bool playing, int speed, bool skip) => InvokeAsync(() =>
+    public Task OnRecProgress(long position, long duration, bool playing, int speed, bool skip) => InvokeAsync(async () =>
     {
+        var first = !_loaded;
         _position = position; _duration = duration; _playing = playing; _loaded = true; _speed = speed; _skip = skip;
+        if (first && _seekWhenLoaded > 0 && _mod is not null)
+        {
+            var ms = _seekWhenLoaded;
+            _seekWhenLoaded = 0;
+            try { await _mod.InvokeVoidAsync("seek", PlayerId, ms); }
+            catch (JSDisconnectedException) { }
+        }
         StateHasChanged();
     });
 

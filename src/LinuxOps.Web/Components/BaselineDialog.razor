@@ -1,0 +1,274 @@
+@* Actions → «Эталон»: снимки эталонов и сравнение хостов (только чтение на хостах). *@
+@inject IJSRuntime JS
+
+<div class="window-body baseline-body">
+    @if (_pane == Pane.List)
+    {
+        <div class="muted small" style="margin-bottom:8px">Снимок «правильного» хоста: пакеты, пользователи, sudo, ключи SSH, службы, порты, sshd. Сравнение показывает только расхождения.</div>
+        @if (_list.Count == 0)
+        {
+            <div class="muted" style="padding:12px 0">@(S.CanManageBaselines ? "Эталонов нет. «Снять с хоста…»." : "Эталонов нет.")</div>
+        }
+        else
+        {
+            <table class="grid baseline-grid">
+                <thead><tr><th style="width:28%">Имя</th><th style="width:24%">Хост</th><th style="width:22%">Когда</th><th>Кто</th></tr></thead>
+                <tbody>
+                    @foreach (var b in _list)
+                    {
+                        <tr class="@(b.Id == _sel ? "selected" : "")" @onclick="() => _sel = b.Id">
+                            <td title="@b.Name">@b.Name</td>
+                            <td title="@b.SourceHostTitle">@b.SourceHostTitle</td>
+                            <td title="@AtLocal(b)">@AtLocal(b)</td>
+                            <td title="@b.Who">@b.Who</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+
+        <div class="section-title" style="margin:14px 0 6px">Сравнение</div>
+        <div class="row" style="gap:8px;margin-bottom:6px;flex-wrap:wrap">
+            <select class="input grow" style="min-width:160px" @bind="_cmpId" disabled="@(_list.Count == 0)">
+                <option value="">— эталон —</option>
+                @foreach (var b in _list) { <option value="@b.Id">@b.Name · @b.SourceHostTitle</option> }
+            </select>
+            <label class="check"><input type="radio" name="bt" checked="@(_useSelected)" @onchange="() => _useSelected = true" /> отмеченные</label>
+            <label class="check"><input type="radio" name="bt" checked="@(!_useSelected)" @onchange="() => _useSelected = false" /> папка</label>
+            @if (!_useSelected)
+            {
+                <select class="input grow" style="min-width:140px" @bind="_folderId">
+                    <option value="">все видимые</option>
+                    @foreach (var f in S.Folders) { <option value="@f.Id">@S.FolderPath(f.Id)</option> }
+                </select>
+            }
+        </div>
+        <label class="check" style="margin-bottom:8px"><input type="checkbox" @bind="_ignorePkgVer" /> пакеты: без версий</label>
+        <div class="muted small">Хосты: @CompareHosts().Count. Без права Dry-run — пропуск с пометкой. Порты от 32768 не сравниваются (случайные).</div>
+        @if (_askDel is { } del)
+        {
+            <div class="login-msg" style="margin-top:8px">
+                Удалить «@del.Name»? Снимок пропадёт, хосты не изменятся.
+                <button class="btn sm" style="margin-left:8px" @onclick="DeleteYes">Да, удалить</button>
+                <button class="btn sm" @onclick="() => _askDel = null">Нет</button>
+            </div>
+        }
+
+        @if (_busy)
+        {
+            <div class="muted" style="margin-top:8px">@_progress</div>
+        }
+        else if (_rows is not null)
+        {
+            @if (_rows.Any(r => r.DistroWarning))
+            {
+                <div class="login-msg" style="margin-top:8px">Разные дистрибутивы (ID/VERSION_ID) у части хостов — сравнение всё равно выполнено.</div>
+            }
+            <table class="grid baseline-grid" style="margin-top:8px">
+                <thead><tr><th style="width:28%">Хост</th><th>Итог</th></tr></thead>
+                <tbody>
+                    @foreach (var r in _rows)
+                    {
+                        <tr class="@(_open == r.HostTitle ? "selected" : "")" @onclick="() => Toggle(r)">
+                            <td>@r.HostTitle</td>
+                            <td style="white-space:normal">@r.Summary@(r.DistroWarning ? " · другой дистрибутив" : "")</td>
+                        </tr>
+                        @if (_open == r.HostTitle && r.Diffs.Count > 0)
+                        {
+                            <tr>
+                                <td colspan="2" style="white-space:normal;padding:6px 8px">
+                                    <table class="grid" style="margin:0">
+                                        <thead><tr><th>Раздел</th><th>Что</th><th>На эталоне</th><th>На хосте</th><th>Вид</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var d in r.Diffs)
+                                            {
+                                                <tr class="muted"><td>@d.Section</td><td>@d.What</td><td class="mono small">@d.OnBaseline</td><td class="mono small">@d.OnHost</td><td>@d.Kind</td></tr>
+                                            }
+                                        </tbody>
+                                    </table>
+                                </td>
+                            </tr>
+                        }
+                    }
+                </tbody>
+            </table>
+        }
+        @if (_error.Length > 0) { <div class="error">@_error</div> }
+    }
+    else if (_pane == Pane.Capture)
+    {
+        <div class="muted small" style="margin-bottom:8px">Снимок только читает хост. Имя — например «веб-серверы».</div>
+        <div class="lbl muted small">Хост</div>
+        <select class="input" @bind="_capHostId">
+            @foreach (var h in S.LinuxHosts) { <option value="@h.Id">@h.Config.Title · @h.Config.Host</option> }
+        </select>
+        <div class="lbl muted small">Имя эталона</div>
+        <input class="input" @bind="_capName" @bind:event="oninput" autocomplete="off" />
+        @if (_error.Length > 0) { <div class="error">@_error</div> }
+        @if (_busy) { <div class="muted" style="margin-top:8px">Снимаю…</div> }
+    }
+</div>
+<div class="window-buttons">
+    @if (_pane == Pane.List)
+    {
+        @if (S.CanManageBaselines)
+        {
+            <button class="btn" @onclick="ToCapture" disabled="@_busy">Снять с хоста…</button>
+            <button class="btn" @onclick="Refresh" disabled="@(_busy || _sel is null)" title="Переснять с того же хоста">Обновить</button>
+            <button class="btn" @onclick="AskDelete" disabled="@(_busy || _sel is null)">Удалить</button>
+        }
+        else
+        {
+            <span class="muted small" style="margin-right:4px">Менять эталоны — «Применить» на всё.</span>
+        }
+        <button class="btn" style="margin-right:auto" @onclick="DownloadCsv" disabled="@(_busy || _rows is null || _rows.Count == 0)">Скачать CSV</button>
+        <button class="btn" style="width:100px" @onclick="() => D.Result.TrySetResult(null)">Закрыть</button>
+        <button class="btn primary" style="min-width:110px" @onclick="Compare" disabled="@(_busy || string.IsNullOrEmpty(_cmpId) || CompareHosts().Count == 0)">Сравнить</button>
+    }
+    else
+    {
+        <button class="btn" style="width:100px" @onclick="Back" disabled="@_busy">Отмена</button>
+        <button class="btn primary" style="min-width:120px" @onclick="Capture" disabled="@(_busy || string.IsNullOrEmpty(_capHostId) || _capName.Trim().Length == 0)">Снять</button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    [Parameter, EditorRequired] public UiDialog D { get; set; } = null!;
+
+    private enum Pane { List, Capture }
+    private Pane _pane = Pane.List;
+    private List<BaselineRecord> _list = new();
+    private string? _sel, _cmpId, _capHostId, _folderId = "", _open;
+    private string _capName = "", _error = "", _progress = "";
+    private bool _useSelected = true, _ignorePkgVer, _busy;
+    private List<HostCompareRow>? _rows;
+    private BaselineRecord? _askDel;
+    private string? _refreshId;
+    private CancellationTokenSource? _cts;
+
+    protected override void OnInitialized()
+    {
+        Reload();
+        _capHostId = S.LinuxHosts.FirstOrDefault()?.Id ?? "";
+        if (_list.Count > 0) { _sel = _list[0].Id; _cmpId = _list[0].Id; }
+        if (D.Targets.Count == 0) _useSelected = false;
+    }
+
+    private void Reload()
+    {
+        _list = S.ListBaselines();
+        if (_sel is not null && _list.All(b => b.Id != _sel)) _sel = _list.FirstOrDefault()?.Id;
+        if (_cmpId is not null && _cmpId.Length > 0 && _list.All(b => b.Id != _cmpId)) _cmpId = _list.FirstOrDefault()?.Id ?? "";
+    }
+
+    private static string AtLocal(BaselineRecord b)
+    {
+        var local = b.AtUtc.Kind == DateTimeKind.Utc ? b.AtUtc.ToLocalTime() : b.AtUtc;
+        return local.ToString("dd.MM.yyyy HH:mm");
+    }
+
+    private List<StoredHost> CompareHosts()
+        => _useSelected ? D.Targets.Where(h => !h.IsWindows).ToList() : S.LinuxHostsInFolder(_folderId ?? "");
+
+    private void Toggle(HostCompareRow r) => _open = _open == r.HostTitle ? null : r.HostTitle;
+
+    private void ToCapture()
+    {
+        _pane = Pane.Capture;
+        _refreshId = null;
+        _error = "";
+        _capName = "";
+        _capHostId = S.LinuxHosts.FirstOrDefault()?.Id ?? "";
+        D.Title = "Снять эталон";
+        S.Dialogs.Touch();
+    }
+
+    private async Task Refresh()
+    {
+        var b = _list.FirstOrDefault(x => x.Id == _sel);
+        if (b is null) return;
+        var host = S.LinuxHosts.FirstOrDefault(h => h.Id == b.SourceHostId)
+                   ?? S.LinuxHosts.FirstOrDefault(h => string.Equals(h.Config.Title, b.SourceHostTitle, StringComparison.OrdinalIgnoreCase));
+        if (host is null)
+        {
+            _error = $"Хост «{b.SourceHostTitle}» не найден в Inventory.";
+            return;
+        }
+        _pane = Pane.Capture;
+        _refreshId = b.Id;
+        _capHostId = host.Id;
+        _capName = b.Name;
+        _error = "";
+        D.Title = "Обновить эталон";
+        S.Dialogs.Touch();
+        await Capture();
+    }
+
+    private void Back()
+    {
+        _pane = Pane.List;
+        _error = "";
+        _busy = false;
+        D.Title = "Эталон";
+        S.Dialogs.Touch();
+    }
+
+    private async Task Capture()
+    {
+        var host = S.LinuxHosts.FirstOrDefault(h => h.Id == _capHostId);
+        if (host is null) { _error = "Выберите хост Linux."; return; }
+        _busy = true; _error = "";
+        try
+        {
+            var (rec, err) = await S.CaptureBaselineAsync(host, _capName, _refreshId);
+            if (err is not null) { _error = err; return; }
+            Reload();
+            if (rec is not null) { _sel = rec.Id; _cmpId = rec.Id; }
+            Back();
+        }
+        finally { _busy = false; }
+    }
+
+    private void AskDelete()
+    {
+        _askDel = _list.FirstOrDefault(b => b.Id == _sel);
+        _error = "";
+    }
+
+    private void DeleteYes()
+    {
+        if (_askDel is null) return;
+        var err = S.DeleteBaseline(_askDel.Id);
+        _askDel = null;
+        if (err is not null) { _error = err; return; }
+        _rows = null;
+        Reload();
+    }
+
+    private async Task Compare()
+    {
+        var hosts = CompareHosts();
+        if (string.IsNullOrEmpty(_cmpId) || hosts.Count == 0) return;
+        _busy = true; _error = ""; _rows = null; _open = null; _progress = "подготовка…";
+        _cts = new CancellationTokenSource();
+        var progress = new Progress<string>(s => { _progress = s; InvokeAsync(StateHasChanged); });
+        try
+        {
+            _rows = await S.CompareBaselineAsync(_cmpId, hosts, _ignorePkgVer, progress, _cts.Token);
+        }
+        catch (OperationCanceledException) { _error = "отменено"; }
+        catch (Exception ex) { _error = ex.Message; }
+        finally { _busy = false; _cts?.Dispose(); _cts = null; }
+    }
+
+    private async Task DownloadCsv()
+    {
+        if (_rows is null || _rows.Count == 0) return;
+        var name = _list.FirstOrDefault(b => b.Id == _cmpId)?.Name ?? "эталон";
+        var bytes = Baseline.ToCsv(name, _rows);
+        var b64 = Convert.ToBase64String(bytes);
+        var file = "baseline-" + DateTime.Now.ToString("yyyyMMdd-HHmm") + ".csv";
+        await JS.InvokeVoidAsync("lo.saveData", file, "text/csv;charset=utf-8", b64);
+    }
+}

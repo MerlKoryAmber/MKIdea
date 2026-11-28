@@ -473,3 +473,30 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 /* Actions: окно своего действия (Bash) */
 .window.action-edit { width: min(720px, calc(100vw - 32px)); max-height: 92vh; }
 .action-script { min-height: 280px; resize: vertical; tab-size: 4; white-space: pre; overflow: auto; }
+
+/* History → Сеансы: фильтры и поиск по тексту терминала */
+.sess-search { margin: 8px 0 4px; padding: 8px 0; border-bottom: 1px solid var(--line, #2a3440); }
+.sess-search-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; }
+.sess-search-field { display: flex; flex-direction: column; gap: 2px; min-width: 120px; max-width: 220px; }
+.sess-search-field.grow { flex: 1 1 220px; max-width: 360px; }
+.sess-search-field label { font-size: 12px; font-weight: 600; }
+.sess-hit-row td { padding-top: 0; border-top: none; }
+.sess-hit { display: flex; align-items: flex-start; gap: 6px; }
+.sess-hit-text { font-size: 12px; line-height: 1.35; word-break: break-word; }
+.sess-mark { background: #fff3a0; color: #222; padding: 0 1px; border-radius: 2px; }
+
+/* Actions: эталон хоста */
+.window.baseline { width: min(780px, calc(100vw - 32px)); max-height: 92vh; }
+.baseline-body .baseline-grid td { white-space: nowrap; }
+.baseline-body .baseline-grid td.mono { white-space: normal; }
+.change-ip-body .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* Reports: параметры слева, предпросмотр справа (на узком — столбиком) */
+.reports { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 8px; }
+.reports-form { margin: 10px; overflow: auto; min-width: 0; }
+.reports-preview { display: flex; flex-direction: column; margin: 10px 10px 10px 0; min-height: 0; min-width: 0; }
+.reports-frame { flex: 1; min-height: 280px; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+@media (max-width: 1024px) {
+    .reports { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(220px, 1fr); }
+    .reports-preview { margin: 0 10px 10px; }
+}

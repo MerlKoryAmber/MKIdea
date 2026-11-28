@@ -521,6 +521,7 @@ public partial class ActionsViewModel : ObservableObject
         AddUserCommand.NotifyCanExecuteChanged();
         OpenBaseUsersCommand.NotifyCanExecuteChanged();
         CloseAccessCommand.NotifyCanExecuteChanged();
+        ChangeHostIpCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         UpdateSelectedCommand.NotifyCanExecuteChanged();
         PickSecurityCommand.NotifyCanExecuteChanged();
@@ -754,6 +755,81 @@ public partial class ActionsViewModel : ObservableObject
             var failN = PlanRunner.Count(Results, "FAIL");
             var note = failN < Results.Count ? SyncBaseUser(baseUsers, request) : "";
             RunStatus = (failN == 0 ? UserAccess.ModeTitle(request.Mode) + ": готово" : $"{failN} FAIL") + note;
+        }
+        catch (OperationCanceledException)
+        {
+            RunStatus = "отменено";
+        }
+        catch (Exception ex)
+        {
+            Warn(ex.Message);
+        }
+        finally
+        {
+            IsRunning = false;
+            _runCts.Dispose();
+            _runCts = null;
+        }
+    }
+
+    /// <summary>«Сменить IP…»: один отмеченный хост Linux, с авто-откатом.</summary>
+    [RelayCommand(CanExecute = nameof(CanStart))]
+    private async Task ChangeHostIp()
+    {
+        var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        if (hosts.Count != 1)
+        {
+            Warn("Отметьте ровно один хост Linux.");
+            return;
+        }
+
+        var host = hosts[0];
+        var inventory = Hosts.Where(h => !ReferenceEquals(h, host)).Select(h => h.Host);
+        var dlg = new ChangeIpWindow(host, inventory) { Owner = OwnerWin() };
+        if (dlg.ShowDialog() != true || dlg.Request is not { } request || dlg.Probe is not { } probe) return;
+
+        Results.Clear();
+        SelectedResult = null;
+        RunStatus = "смена IP…";
+        IsRunning = true;
+        _runCts = new CancellationTokenSource();
+        var oldIp = host.Host;
+        var newIp = request.NewAddress.Trim();
+        try
+        {
+            var progress = new Progress<string>(s =>
+            {
+                RunStatus = s;
+                OnPropertyChanged(nameof(RunStatus));
+            });
+            var outcome = await Services.ChangeIp.ApplyAsync(host, probe, request, progress, _runCts.Token);
+            if (outcome.Ok)
+            {
+                host.Host = newIp;
+                _session.Persist();
+                KnownHostsStore.Move(oldIp, host.Port <= 0 ? 22 : host.Port, newIp, host.Port <= 0 ? 22 : host.Port);
+            }
+
+            var status = outcome.Ok ? "OK" : "FAIL";
+            var preview = outcome.Summary;
+            var detail = string.Join("\n", outcome.Changed) + "\n" + outcome.Detail;
+            var row = PlanRunner.MakeRow(status, host.Title + " · смена IP", preview, detail, outcome.Ok);
+            Results.Add(row);
+            SelectedResult = row;
+            HistoryStore.Append([
+                new HistoryEntry
+                {
+                    AtUtc = DateTime.UtcNow,
+                    Mode = "change-ip",
+                    Host = host.Title,
+                    Action = $"смена IP {oldIp} → {newIp}",
+                    Status = status,
+                    Preview = preview,
+                    Detail = detail
+                }
+            ]);
+            RunStatus = outcome.Ok ? "смена IP: готово" : "смена IP: ошибка";
+            AppDialog.Info(OwnerWin(), outcome.Summary + "\n\n" + Services.ChangeIp.Reminder, "Смена IP");
         }
         catch (OperationCanceledException)
         {

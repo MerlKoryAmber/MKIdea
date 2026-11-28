@@ -3,7 +3,7 @@
 @if (S.Dialogs.Top is { } d)
 {
     <div class="overlay">
-        <div class="window @(d.Kind is "params" or "adduser" or "access" or "baseusers" ? "wide" : d.Kind == "action" ? "action-edit" : "")" @key="d">
+        <div class="window @(d.Kind is "params" or "adduser" or "access" or "baseusers" ? "wide" : d.Kind == "action" ? "action-edit" : d.Kind is "baseline" or "changeip" ? "baseline" : "")" @key="d">
             <div class="window-title">@d.Title</div>
             @switch (d.Kind)
             {
@@ -99,6 +99,14 @@
 
                 case "action":
                     <ActionEditDialog D="d" />
+                    break;
+
+                case "baseline":
+                    <BaselineDialog S="S" D="d" />
+                    break;
+
+                case "changeip":
+                    <ChangeIpDialog S="S" D="d" />
                     break;
             }
         </div>

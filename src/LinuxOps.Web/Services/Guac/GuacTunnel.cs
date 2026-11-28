@@ -250,10 +250,7 @@ public static partial class GuacTunnel
         if (text)
         {
             // typescript — сырой поток терминала: убрать управляющие последовательности, чтобы читался как текст
-            var raw = ReadShared(file);
-            var clean = AnsiRx().Replace(raw.Replace("\r\n", "\n"), "");
-            // строка с возвратом каретки — видна только последняя перерисовка; Backspace стирает символ
-            clean = string.Join("\n", clean.Split('\n').Select(Redraw));
+            var clean = RecordingSearch.CleanForDownload(ReadShared(file));
             return Results.File(Encoding.UTF8.GetBytes(clean), "text/plain; charset=utf-8", $"{s.Host}-{s.Start.Replace(':', '-').Replace(' ', '_')}.txt");
         }
         return Results.File(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), "application/octet-stream");
@@ -369,27 +366,12 @@ public static partial class GuacTunnel
         return (op, Elem(next + 1).Value);
     }
 
-    private static string Redraw(string line)
-    {
-        if (line.Contains('\r')) line = line[(line.LastIndexOf('\r') + 1)..];
-        if (!line.Contains('\b')) return line;
-        var sb = new StringBuilder();
-        foreach (var ch in line)
-            if (ch == '\b') { if (sb.Length > 0) sb.Length--; }
-            else sb.Append(ch);
-        return sb.ToString();
-    }
-
     private static string ReadShared(string file)
     {
         using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var sr = new StreamReader(fs, Encoding.UTF8);
         return sr.ReadToEnd();
     }
-
-    /// <summary>Управляющие последовательности терминала: CSI, OSC, прочие ESC и служебные символы (кроме \n, \r, \t, BS).</summary>
-    [System.Text.RegularExpressions.GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]|\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)|\x1B[()][0-9A-Za-z]|\x1B[@-_=>]|[\x00-\x07\x0B\x0C\x0E-\x1A\x1C-\x1F\x7F]")]
-    private static partial System.Text.RegularExpressions.Regex AnsiRx();
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<WebSocket, SemaphoreSlim> SendGates = new();
 

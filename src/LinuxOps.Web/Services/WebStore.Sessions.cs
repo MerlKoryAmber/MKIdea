@@ -55,5 +55,80 @@ public sealed partial class WebStore
         return list;
     }
 
+    /// <summary>Сеансы с началом не раньше since (локальное время, формат как в SessionStart).</summary>
+    public List<SessionRow> LoadSessionsSince(DateTime since)
+    {
+        EnsureSessions();
+        var list = new List<SessionRow>();
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT id, start, end, who, protocol, host, status FROM sessions WHERE start >= $s ORDER BY start DESC";
+        cmd.Parameters.AddWithValue("$s", since.ToString("yyyy-MM-dd HH:mm:ss"));
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) list.Add(new SessionRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6)));
+        return list;
+    }
+
     public SessionRow? FindSession(string id) => LoadSessions(100000).FirstOrDefault(s => s.Id == id);
+
+    /// <summary>
+    /// Выборка сеансов по фильтрам (кто/хост/вид/период). Параметры — через $p, без склейки SQL.
+    /// Предел 2000; Truncated — нашлось больше, показаны первые 2000.
+    /// </summary>
+    public (List<SessionRow> Rows, bool Truncated) QuerySessions(string? who, string? host, string? kind, string? fromStart, string? toStart, int limit = 2000)
+    {
+        EnsureSessions();
+        if (limit < 1) limit = 1;
+        if (limit > 2000) limit = 2000;
+        var list = new List<SessionRow>();
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        var sql = new System.Text.StringBuilder("SELECT id, start, end, who, protocol, host, status FROM sessions WHERE 1=1");
+        if (!string.IsNullOrWhiteSpace(who))
+        {
+            sql.Append(" AND who LIKE $who ESCAPE '\\'");
+            cmd.Parameters.AddWithValue("$who", "%" + LikeEscape(who.Trim()) + "%");
+        }
+        if (!string.IsNullOrWhiteSpace(host))
+        {
+            sql.Append(" AND host LIKE $host ESCAPE '\\'");
+            cmd.Parameters.AddWithValue("$host", "%" + LikeEscape(host.Trim()) + "%");
+        }
+        switch (kind?.Trim())
+        {
+            case "RDP":
+                sql.Append(" AND protocol = 'rdp'");
+                break;
+            case "Browser":
+                sql.Append(" AND protocol = 'vnc'");
+                break;
+            case "PS":
+                sql.Append(" AND host = 'PowerShell (сервер)'");
+                break;
+            case "SSH":
+                sql.Append(" AND protocol = 'ssh' AND host != 'PowerShell (сервер)'");
+                break;
+        }
+        if (!string.IsNullOrWhiteSpace(fromStart))
+        {
+            sql.Append(" AND start >= $from");
+            cmd.Parameters.AddWithValue("$from", fromStart.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(toStart))
+        {
+            sql.Append(" AND start <= $to");
+            cmd.Parameters.AddWithValue("$to", toStart.Trim());
+        }
+        sql.Append(" ORDER BY start DESC LIMIT $n");
+        cmd.Parameters.AddWithValue("$n", limit + 1);
+        cmd.CommandText = sql.ToString();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            list.Add(new SessionRow(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.GetString(6)));
+        var truncated = list.Count > limit;
+        if (truncated) list.RemoveRange(limit, list.Count - limit);
+        return (list, truncated);
+    }
+
+    private static string LikeEscape(string s) => s.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_");
 }

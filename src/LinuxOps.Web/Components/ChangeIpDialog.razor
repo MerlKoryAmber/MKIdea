@@ -1,0 +1,182 @@
+@* Actions → «Сменить IP…»: проверка сети и смена IPv4 одного хоста. *@
+@using LinuxOps.Services
+
+<div class="window-body change-ip-body">
+    <div class="muted small">Хост: @_host.Config.Title · @_host.Config.Host</div>
+
+    @if (_probe is null && !_checking && _error.Length == 0)
+    {
+        <div class="muted" style="margin:12px 0">Нажмите «Проверить».</div>
+    }
+
+    @if (_checking)
+    {
+        <div class="muted" style="margin:12px 0">Проверяю…</div>
+    }
+
+    @if (_probe is not null)
+    {
+        <div class="section-title" style="margin:12px 0 6px">Сейчас</div>
+        <div class="small" style="white-space:pre-wrap">Менеджер: @_probe.ManagerText
+Интерфейс: @_probe.Interface
+Режим: @(_probe.IsDhcp ? "DHCP" : "статический")
+Адрес: @_probe.Address/@_probe.Prefix
+Шлюз: @_probe.Gateway
+DNS: @_probe.Dns</div>
+
+        @if (_probe.IsDhcp)
+        {
+            <div class="login-msg" style="margin-top:8px">Сейчас DHCP — после смены адрес будет ручной.</div>
+        }
+
+        @if (_probe.Manager == NetManager.Unsupported)
+        {
+            <div class="error" style="margin-top:8px">@(_probe.Error ?? "Менеджер сети не поддерживается.")</div>
+        }
+        else
+        {
+            <div class="section-title" style="margin:14px 0 6px">Новый адрес</div>
+            <div class="lbl muted small">IPv4</div>
+            <input class="input mono" style="margin-bottom:8px" @bind="_newIp" @bind:event="oninput" autocomplete="off" />
+
+            <div class="lbl muted small">Префикс маски</div>
+            <input class="input mono" style="max-width:100px" @bind="_prefix" @bind:event="oninput" autocomplete="off" />
+            <div class="muted small" style="margin:2px 0 8px">@MaskHint</div>
+
+            <div class="lbl muted small">Шлюз</div>
+            <input class="input mono" style="margin-bottom:8px" @bind="_gateway" @bind:event="oninput" autocomplete="off" />
+
+            <div class="lbl muted small">DNS (через запятую)</div>
+            <input class="input mono" style="margin-bottom:8px" @bind="_dns" @bind:event="oninput" autocomplete="off" />
+
+            @if (_probe.Files.Count > 0)
+            {
+                <div class="section-title" style="margin:12px 0 6px">Файлы со старым IP</div>
+                <div class="muted small" style="margin-bottom:6px">Отмеченные — заменить старый IP на новый.</div>
+                @foreach (var f in _probe.Files)
+                {
+                    <label class="check small" style="display:block;margin-bottom:4px">
+                        <input type="checkbox" @bind="f.Replace" />
+                        <span class="mono">@f.Path</span>
+                        @if (f.Lines.Length > 0) { <span class="muted"> · строки @f.Lines</span> }
+                    </label>
+                }
+            }
+
+            @if (_probe.Note.Length > 0)
+            {
+                <div class="muted small" style="margin-top:8px">@_probe.Note</div>
+            }
+        }
+    }
+
+    @if (_error.Length > 0) { <div class="error" style="margin-top:8px">@_error</div> }
+</div>
+<div class="window-buttons">
+    <button class="btn" style="width:110px" @onclick="Check" disabled="@(_checking || _applying)">@(_checking ? "…" : "Проверить")</button>
+    <button class="btn" style="width:100px;margin-left:auto" @onclick="() => D.Result.TrySetResult(null)" disabled="@_applying">Отмена</button>
+    <button class="btn primary" style="min-width:120px" @onclick="Apply" disabled="@(!CanApply)">@(_applying ? "…" : "Применить")</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    [Parameter, EditorRequired] public UiDialog D { get; set; } = null!;
+
+    private StoredHost _host = null!;
+    private ChangeIpProbe? _probe;
+    private string _newIp = "", _prefix = "24", _gateway = "", _dns = "", _error = "";
+    private bool _checking, _applying;
+
+    private bool CanApply => !_checking && !_applying && _probe is { Manager: not NetManager.Unsupported } && _newIp.Trim().Length > 0;
+
+    private string MaskHint
+    {
+        get
+        {
+            if (!int.TryParse(_prefix.Trim(), out var p)) return "Маска подсети по префиксу.";
+            var m = ChangeIp.PrefixToMask(p);
+            return m.Length == 0 ? "Префикс от 1 до 32." : $"Маска {m}";
+        }
+    }
+
+    protected override void OnInitialized()
+    {
+        _host = D.Targets[0];
+        _newIp = _host.Config.Host;
+    }
+
+    private async Task Check()
+    {
+        _error = "";
+        _checking = true;
+        try
+        {
+            var probe = await S.ProbeChangeIpAsync(_host, _newIp.Trim().Length > 0 ? _newIp : null);
+            if (probe is null) return;
+            _probe = probe;
+            if (probe.Error is not null && probe.Manager == NetManager.Unsupported)
+                _error = probe.Error;
+            else if (probe.NewAddressStatus == "busy")
+                _error = probe.Error ?? "Новый адрес занят.";
+            else
+                _error = "";
+
+            if (_prefix == "24" || _prefix.Length == 0) _prefix = probe.Prefix > 0 ? probe.Prefix.ToString() : "24";
+            if (_gateway.Length == 0) _gateway = probe.Gateway;
+            if (_dns.Length == 0) _dns = probe.Dns;
+            if (_newIp.Length == 0 || _newIp == _host.Config.Host) _newIp = probe.Address.Length > 0 ? probe.Address : _host.Config.Host;
+        }
+        finally { _checking = false; }
+    }
+
+    private async Task Apply()
+    {
+        if (_probe is null) { _error = "Сначала «Проверить»."; return; }
+        _error = "";
+        if (!int.TryParse(_prefix.Trim(), out var prefix))
+        {
+            _error = "Префикс маски: целое число.";
+            return;
+        }
+
+        var req = new ChangeIpRequest
+        {
+            NewAddress = _newIp.Trim(),
+            Prefix = prefix,
+            Gateway = _gateway.Trim(),
+            Dns = _dns.Trim(),
+            ReplaceFiles = _probe.Files.Where(f => f.Replace).Select(f => f.Path).ToList()
+        };
+
+        // повторная проверка с новым адресом (занятость)
+        _checking = true;
+        ChangeIpProbe? fresh;
+        try
+        {
+            fresh = await S.ProbeChangeIpAsync(_host, req.NewAddress);
+        }
+        finally { _checking = false; }
+        if (fresh is null) return;
+        // сохранить галки файлов
+        foreach (var f in fresh.Files)
+        {
+            var prev = _probe.Files.FirstOrDefault(x => x.Path == f.Path);
+            if (prev is not null) f.Replace = prev.Replace;
+        }
+        _probe = fresh;
+        if (fresh.NewAddressStatus == "busy")
+        {
+            _error = "Новый адрес отвечает на ping/arping — похоже, занят.";
+            return;
+        }
+
+        var inventory = S.Hosts.Where(h => h.Id != _host.Id).Select(h => h.Config.Host);
+        var err = ChangeIp.ValidateRequest(req, _probe, inventory);
+        if (err is not null) { _error = err; return; }
+
+        _applying = true;
+        D.Result.TrySetResult(new Go(req, _probe));
+    }
+
+    public sealed record Go(ChangeIpRequest Request, ChangeIpProbe Probe);
+}

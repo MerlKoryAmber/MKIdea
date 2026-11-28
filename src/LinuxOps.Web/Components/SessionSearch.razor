@@ -1,0 +1,314 @@
+@using LinuxOps.Web.Services.Guac
+@inject WebStore Store
+@inject AuditLog Audit
+@implements IDisposable
+
+<div class="sess-search">
+    <div class="sess-search-fields">
+        <div class="sess-search-field">
+            <label>Кто</label>
+            <input class="input" @bind="_who" @bind:event="oninput" disabled="@_busy" />
+        </div>
+        <div class="sess-search-field">
+            <label>Хост</label>
+            <input class="input" @bind="_host" @bind:event="oninput" disabled="@_busy" />
+        </div>
+        <div class="sess-search-field">
+            <label>Вид</label>
+            <select class="input" @bind="_kind" disabled="@_busy">
+                <option value="">все</option>
+                <option value="SSH">SSH</option>
+                <option value="RDP">RDP</option>
+                <option value="Browser">браузер</option>
+                <option value="PS">PowerShell</option>
+            </select>
+        </div>
+        <div class="sess-search-field">
+            <label>С</label>
+            <input class="input" type="date" @bind="_from" @bind:format="yyyy-MM-dd" disabled="@_busy" />
+        </div>
+        <div class="sess-search-field">
+            <label>По</label>
+            <input class="input" type="date" @bind="_to" @bind:format="yyyy-MM-dd" disabled="@_busy" />
+        </div>
+        <div class="sess-search-field grow">
+            <label>Текст в терминале</label>
+            <input class="input" @bind="_text" @bind:event="oninput" disabled="@_busy" placeholder="например rm -rf" />
+            <div class="muted small">Только SSH.</div>
+        </div>
+    </div>
+    <div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap">
+        <button class="btn sm primary" style="min-width:90px" disabled="@_busy" @onclick="FindAsync">Найти</button>
+        <button class="btn sm" style="min-width:90px" disabled="@_busy" @onclick="ResetAsync">Сбросить</button>
+        @if (_busy)
+        {
+            <button class="btn sm danger" style="min-width:90px" @onclick="Stop">Остановить</button>
+            <span class="muted small">@_progress</span>
+        }
+        else if (_status.Length > 0)
+        {
+            <span class="muted small">@_status</span>
+        }
+    </div>
+</div>
+
+<div class="section-title" style="margin:10px 0 6px">Журнал сеансов</div>
+<table class="grid">
+    <thead>
+        <tr>
+            <th style="width:140px">Начало</th>
+            @if (!_textMode) { <th style="width:140px">Конец</th> }
+            <th style="width:60px">Вид</th>
+            <th style="width:160px">Хост</th>
+            <th style="width:140px">Кто</th>
+            @if (_textMode) { <th>Найдено</th> } else { <th>Статус</th> }
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var row in _rows)
+        {
+            <tr class="@(ReferenceEquals(row.Session, Selected) ? "selected" : "")" @onclick="() => PickRow(row)">
+                <td>@row.Session.Start</td>
+                @if (!_textMode) { <td>@row.Session.End</td> }
+                <td>@Kind(row.Session.Protocol, row.Session.Host)</td>
+                <td class="ell">@row.Session.Host</td>
+                <td class="ell">@row.Session.Who</td>
+                @if (_textMode) { <td>@row.TotalMatches</td> }
+                else { <td class="ell" title="@row.Session.Status">@row.Session.Status</td> }
+            </tr>
+            @if (_textMode && row.Hits.Count > 0)
+            {
+                <tr class="sess-hit-row">
+                    <td colspan="5">
+                        @foreach (var hit in row.Hits)
+                        {
+                            <div class="sess-hit">
+                                <button type="button" class="btn sm" style="min-width:28px;padding:2px 6px" title="Открыть запись с этого места"
+                                        @onclick="() => PickHit(row, hit)" @onclick:stopPropagation="true">▶</button>
+                                <span class="sess-hit-text">
+                                    @foreach (var p in RecordingSearch.HighlightParts(hit.Line, _lastNeedle))
+                                    {
+                                        if (p.Hit) { <mark class="sess-mark">@p.Text</mark> }
+                                        else { @p.Text }
+                                    }
+                                </span>
+                            </div>
+                        }
+                    </td>
+                </tr>
+            }
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    [Parameter] public SessionRow? Selected { get; set; }
+    /// <summary>Вкладка History активна и режим «Сеансы» — иначе отменить поиск.</summary>
+    [Parameter] public bool Active { get; set; } = true;
+    [Parameter] public EventCallback<(SessionRow Session, long SeekMs)> OnPick { get; set; }
+
+    private static string Kind(string protocol, string host) =>
+        protocol == "rdp" ? "RDP" : protocol == "vnc" ? "Browser" : host == "PowerShell (сервер)" ? "PS" : "SSH";
+
+    private string _who = "", _host = "", _kind = "", _text = "", _lastNeedle = "";
+    private DateTime? _from, _to;
+    private string _status = "", _progress = "";
+    private bool _busy, _textMode;
+    private List<ResultRow> _rows = new();
+    private CancellationTokenSource? _cts;
+    private bool _wasActive = true;
+
+    private sealed class ResultRow
+    {
+        public SessionRow Session { get; init; } = null!;
+        public int TotalMatches { get; init; }
+        public List<RecordingSearch.MatchHit> Hits { get; init; } = new();
+        public long? FirstSeekMs { get; init; }
+    }
+
+    protected override void OnInitialized() => ResetFiltersAndLoad();
+
+    protected override void OnParametersSet()
+    {
+        if (Active == _wasActive) return;
+        _wasActive = Active;
+        if (!Active) Stop();
+    }
+
+    /// <summary>
+    /// Свежий список. Был поиск: при возврате на вкладку — результат как был;
+    /// «Обновить» — повторить выборку (поиск по тексту сам не повторяется).
+    /// </summary>
+    public void ReloadDefault(bool returning = false)
+    {
+        if (_busy) return;
+        if (_status.Length == 0) { ResetFiltersAndLoad(); return; }
+        if (!returning && !_textMode) _ = FindAsync();
+    }
+
+    private void ResetFiltersAndLoad()
+    {
+        _who = _host = _kind = _text = _lastNeedle = "";
+        _to = DateTime.Today;
+        _from = DateTime.Today.AddDays(-30);
+        _textMode = false;
+        _status = "";
+        _rows = Store.LoadSessions().Select(s => new ResultRow { Session = s }).ToList();
+    }
+
+    private async Task ResetAsync()
+    {
+        Stop();
+        ResetFiltersAndLoad();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void Stop()
+    {
+        try { _cts?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+
+    private async Task FindAsync()
+    {
+        if (!S.Can(Perm.AuditView) || _busy) return;
+        Stop();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+        _busy = true;
+        _progress = "выборка…";
+        _status = "";
+        _textMode = false;
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            var fromStart = _from is { } f ? f.ToString("yyyy-MM-dd") + " 00:00:00" : null;
+            var toStart = _to is { } t ? t.ToString("yyyy-MM-dd") + " 23:59:59" : null;
+            var (meta, truncated) = await Task.Run(() =>
+                Store.QuerySessions(_who, _host, _kind, fromStart, toStart), ct);
+            var needle = _text.Trim();
+            if (needle.Length == 0)
+            {
+                _lastNeedle = "";
+                _rows = meta.Select(s => new ResultRow { Session = s }).ToList();
+                _status = StatusMeta(meta.Count, truncated);
+                return;
+            }
+
+            _textMode = true;
+            _lastNeedle = needle;
+            var ssh = meta.Where(s => Kind(s.Protocol, s.Host) == "SSH").ToList();
+            if (ssh.Count > RecordingSearch.MaxSessions)
+            {
+                ssh = ssh.Take(RecordingSearch.MaxSessions).ToList();
+            }
+            var scannedCap = Math.Min(meta.Count(s => Kind(s.Protocol, s.Host) == "SSH"), RecordingSearch.MaxSessions);
+            var results = new List<ResultRow>();
+            var scanned = 0;
+            var found = 0;
+            var incompleteWhy = new List<string>();
+            var big = new List<string>();
+            if (truncated) incompleteWhy.Add("по фильтрам больше 2000 сеансов — взяты первые 2000");
+            if (meta.Count(s => Kind(s.Protocol, s.Host) == "SSH") > RecordingSearch.MaxSessions)
+                incompleteWhy.Add($"текст — не больше {RecordingSearch.MaxSessions} SSH-сеансов");
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (var i = 0; i < ssh.Count; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (sw.Elapsed >= RecordingSearch.MaxSearchTime)
+                {
+                    incompleteWhy.Add($"лимит {RecordingSearch.MaxSearchTime.TotalSeconds:0} с — поиск остановлен");
+                    break;
+                }
+                var s = ssh[i];
+                scanned++;
+                _progress = $"сеанс {scanned} из {scannedCap}";
+                await InvokeAsync(StateHasChanged);
+
+                var txt = RecordingStorage.Find(s.Id + ".txt");
+                if (txt is null) continue;
+
+                RecordingSearch.FileSearchResult fr;
+                try
+                {
+                    fr = await Task.Run(() => RecordingSearch.SearchFile(txt, needle, 3, ct), ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    incompleteWhy.Add($"{s.Id[..8]}…: {ex.Message}");
+                    continue;
+                }
+                // какие именно записи просмотрены не целиком: общее «файл больше 20 МБ» пугало и тех, чей свежий сеанс найден целиком
+                if (fr.Incomplete) big.Add($"{s.Host} {s.Start[..Math.Min(16, s.Start.Length)]}");
+                if (fr.TotalMatches == 0) continue;
+
+                var timing = RecordingStorage.Find(s.Id + ".txt.timing");
+                long? firstSeek = null;
+                if (fr.Hits.Count > 0)
+                    firstSeek = RecordingSearch.PositionMs(timing, fr.Hits[0].RawByteOffset);
+
+                found++;
+                results.Add(new ResultRow
+                {
+                    Session = s,
+                    TotalMatches = fr.TotalMatches,
+                    Hits = fr.Hits.ToList(),
+                    FirstSeekMs = firstSeek
+                });
+                _rows = results.ToList();
+                await InvokeAsync(StateHasChanged);
+            }
+
+            _rows = results;
+            if (big.Count > 0)
+                incompleteWhy.Add($"больше {RecordingSearch.MaxFileBytes >> 20} МБ, просмотрено начало: "
+                    + string.Join(", ", big.Take(3)) + (big.Count > 3 ? $" и ещё {big.Count - 3}" : ""));
+            Audit.Write(S.Who, "запись: поиск",
+                $"текст «{needle}»; фильтры: кто={Q(_who)}, хост={Q(_host)}, вид={Q(_kind)}, с={fromStart ?? "—"}, по={toStart ?? "—"}; просмотрено {scanned}, найдено {found}"
+                + (incompleteWhy.Count > 0 ? "; неполный: " + string.Join("; ", incompleteWhy) : ""));
+
+            _status = $"найдено {found} из {scanned} SSH"
+                + (incompleteWhy.Count > 0 ? " · не целиком: " + string.Join("; ", incompleteWhy) : "");
+        }
+        catch (OperationCanceledException)
+        {
+            if (_textMode)
+                Audit.Write(S.Who, "запись: поиск", $"текст «{_lastNeedle}»; остановлен; показано {_rows.Count}");
+            _status = "поиск остановлен." +(_rows.Count > 0 ? $" Показано {_rows.Count}." : "");
+        }
+        catch (Exception ex)
+        {
+            _status = "ошибка поиска: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+            _progress = "";
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private static string Q(string s) => string.IsNullOrWhiteSpace(s) ? "—" : s.Trim();
+
+    private static string StatusMeta(int n, bool truncated) =>
+        truncated ? $"показаны первые 2000 (всего больше)." : $"сеансов: {n}.";
+
+    private Task PickRow(ResultRow row) =>
+        OnPick.InvokeAsync((row.Session, row.FirstSeekMs ?? 0));
+
+    private Task PickHit(ResultRow row, RecordingSearch.MatchHit hit)
+    {
+        var timing = RecordingStorage.Find(row.Session.Id + ".txt.timing");
+        var ms = RecordingSearch.PositionMs(timing, hit.RawByteOffset) ?? 0;
+        return OnPick.InvokeAsync((row.Session, ms));
+    }
+
+    public void Dispose()
+    {
+        Stop();
+        _cts?.Dispose();
+    }
+}
