@@ -61,8 +61,10 @@ else
         foreach (var f in S.Folders.Where(f => f.ParentId == parent).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var hosts = HostsIn(f.Id).ToList();
-            var all = hosts.Count > 0 && hosts.All(h => h.Config.IsSelected);
-            var some = hosts.Any(h => h.Config.IsSelected);
+            // галка папки — только Linux: Windows в дереве виден, в план каталога не входит
+            var linux = hosts.Where(h => !h.IsWindows).ToList();
+            var all = linux.Count > 0 && linux.All(h => h.Config.IsSelected);
+            var some = linux.Any(h => h.Config.IsSelected);
             // галка у папки — только если отметили саму папку; отмеченные внутри хосты — «частично» (черта)
             var on = all && S.CheckedFolders.Contains(f.Id);
             <div class="tree-row @(ReferenceEquals(Selected, f) ? "selected" : "") @(_over == f.Id ? "drop" : "")" style="padding-left:@(depth * 19 + 2)px"
@@ -73,14 +75,18 @@ else
                 <span class="tree-toggle" @onclick="() => Toggle(f)" @onclick:stopPropagation="true">@(f.IsExpanded ? "▾" : "▸")</span>
                 @if (Checks)
                 {
-                    @if (some && !on)
+                    @if (linux.Count == 0)
                     {
-                        <span class="cb-partial" title="Внутри отмечены хосты (@hosts.Count(h => h.Config.IsSelected) из @hosts.Count). Щелчок — отметить всю папку"
+                        <input type="checkbox" disabled title="В папке нет хостов Linux — действия каталога их не запускают" />
+                    }
+                    else if (some && !on)
+                    {
+                        <span class="cb-partial" title="Внутри отмечены хосты (@linux.Count(h => h.Config.IsSelected) из @linux.Count). Щелчок — отметить всю папку"
                               @onclick="() => CheckFolder(f, true)" @onclick:stopPropagation="true"></span>
                     }
                     else
                     {
-                        <input type="checkbox" checked="@on" title="Отметить все хосты папки"
+                        <input type="checkbox" checked="@on" title="Отметить все хосты Linux в папке"
                                @onclick:stopPropagation="true" @onchange="e => CheckFolder(f, (bool)e.Value!)" />
                     }
                 }
@@ -106,8 +112,15 @@ else
                  @oncontextmenu="e => Menu(h, e)" @oncontextmenu:preventDefault="@Context.HasDelegate">
                 @if (Checks)
                 {
-                    <input type="checkbox" checked="@c.IsSelected" @onclick:stopPropagation="true"
-                           @onchange="e => CheckHost(h, (bool)e.Value!)" />
+                    @if (h.IsWindows)
+                    {
+                        <input type="checkbox" disabled title="Действия каталога — только хосты Linux" />
+                    }
+                    else
+                    {
+                        <input type="checkbox" checked="@c.IsSelected" @onclick:stopPropagation="true"
+                               @onchange="e => CheckHost(h, (bool)e.Value!)" />
+                    }
                 }
                 @if (h.IsWindows)
                 {
@@ -141,7 +154,7 @@ else
     {
         if (Checks)
         {
-            if (item is StoredHost h) await CheckHost(h, !h.Config.IsSelected);
+            if (item is StoredHost h && !h.IsWindows) await CheckHost(h, !h.Config.IsSelected);
             return;
         }
         await SelectedChanged.InvokeAsync(item);
@@ -161,7 +174,7 @@ else
 
     private async Task CheckFolder(HostFolder f, bool on)
     {
-        foreach (var h in HostsIn(f.Id)) h.Config.IsSelected = on;
+        foreach (var h in HostsIn(f.Id).Where(h => !h.IsWindows)) h.Config.IsSelected = on;
         foreach (var sub in SubFolders(f.Id).Append(f.Id))
             if (on) S.CheckedFolders.Add(sub); else S.CheckedFolders.Remove(sub);
         if (!on)

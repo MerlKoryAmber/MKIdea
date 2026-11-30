@@ -47,7 +47,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .wrap { display: flex; flex-wrap: wrap; gap: 0 8px; }
 .wrap > .btn { margin-bottom: 6px; }
 .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scroll { overflow: auto; }
+.scroll { overflow: auto; min-height: 0; }
 .error { color: var(--offline); margin-top: 8px; white-space: pre-wrap; }
 .ok-text { color: var(--online); }
 
@@ -142,7 +142,7 @@ input[type=checkbox].partial { opacity: .55; }
 .rec-player { height: 320px; position: relative; overflow: hidden; background: #111; border-radius: 6px; isolation: isolate; }
 
 /* ---------- дерево ---------- */
-.tree-wrap { flex: 1; padding: 6px 8px 4px; }
+.tree-wrap { flex: 1; min-height: 0; padding: 6px 8px 12px; }
 .tree { padding: 4px; }
 .tree-empty { color: var(--muted); text-align: center; padding: 40px 20px; }
 .tree-row {
@@ -157,7 +157,12 @@ input[type=checkbox].partial { opacity: .55; }
 .tree-root-drop { margin: 6px 2px; padding: 8px; border: 2px dashed var(--line); border-radius: 6px; text-align: center; font-size: 12px; opacity: .75; }
 .tree-root-drop.drop { border-color: var(--accent); opacity: 1; }
 .tree-row > input[type=checkbox] { margin-right: 6px; }
-.tree-toggle { width: 18px; text-align: center; color: var(--muted); cursor: pointer; font-size: 11px; }
+.tree-toggle {
+    flex: none; width: 22px; height: 22px; margin-right: 2px;
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--text); cursor: pointer; font-size: 18px; line-height: 1; border-radius: 4px;
+}
+.tree-toggle:hover { background: var(--hover-soft); }
 .folder-icon { margin-right: 8px; flex: none; }
 .folder-icon .f-back { fill: var(--accent-deep); }
 .folder-icon .f-front { fill: var(--accent); }
