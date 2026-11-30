@@ -91,7 +91,7 @@ public sealed class SqlSysadminProvider : ISqlSysadminProvider
         var lines = new List<SqlPlanLine>();
         var host = string.IsNullOrWhiteSpace(target.DnsHostName) ? target.ComputerName : target.DnsHostName;
         var server = BuildServerName(host, target.Instance);
-        // SQL CREATE LOGIN FROM WINDOWS обычно ждёт NetBIOS\group (HCI\…), не DNS (hci.x\…).
+        // SQL CREATE LOGIN FROM WINDOWS обычно ждёт NetBIOS\group (TEST\…), не DNS (test.loc\…).
         // domainDns сюда уже приходит как NetBIOS (или DNS — тогда берём первый лейбл).
         var domainPart = ToNetBiosDomain(domainDns);
         var login = $"{domainPart}\\{windowsGroupSam}";

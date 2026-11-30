@@ -82,7 +82,7 @@ public static class BuiltinActions
             Distros = new List<string> { "ubuntu", "debian", "rhel", "alma", "suse" },
             Parameters = new List<ActionParam>
             {
-                new() { Name = "Proxy", Label = "Адрес прокси, например http://proxy.corp.local:3128 (без логина и пароля)", Default = "" },
+                new() { Name = "Proxy", Label = "Адрес прокси, например http://proxy.test.loc:3128 (без логина и пароля)", Default = "" },
                 new() { Name = "NoProxy", Label = "Исключения через запятую (no_proxy)", Default = "localhost,127.0.0.1" },
                 new() { Name = "Env", Label = "Также окружение — curl, wget, скрипты (да / нет)", Default = "да" }
             }

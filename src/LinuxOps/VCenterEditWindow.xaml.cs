@@ -17,7 +17,7 @@ public partial class VCenterEditWindow : Window
         if (existing is null)
         {
             Title = "Новый vCenter";
-            UserBox.Text = "administrator@vsphere.local";
+            UserBox.Text = "administrator@test.loc";
         }
         else
         {

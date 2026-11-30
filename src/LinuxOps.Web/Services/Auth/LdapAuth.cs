@@ -1,5 +1,6 @@
 using System.DirectoryServices.Protocols;
 using System.Net;
+using System.Text;
 
 namespace LinuxOps.Web.Services.Auth;
 
@@ -14,7 +15,7 @@ public static class LdapAuth
 
     private static Result Fail(string error) => new(false, error, "", "", new());
 
-    /// <summary>user, MERL\user или user@merl.loc → sAMAccountName.</summary>
+    /// <summary>user, TEST\user или user@test.loc → sAMAccountName.</summary>
     public static string SamOf(string login)
     {
         login = login.Trim();
@@ -192,4 +193,122 @@ public static class LdapAuth
 
     /// <summary>RFC 4515: экранирование значения в фильтре.</summary>
     private static string Escape(string v) => v.Replace("\\", "\\5c").Replace("*", "\\2a").Replace("(", "\\28").Replace(")", "\\29").Replace("\0", "\\00");
+
+    /// <summary>
+    /// Смена пароля одной доменной учётки в указанном OU. Пустая строка — удалось.
+    /// setFlags — «пароль не истекает» и «учётка не может сменить его сама» (при добавлении в пул).
+    /// unicodePwd принимает только шифрованное соединение.
+    /// </summary>
+    public static string ResetPoolPassword(AuthSettings s, string bindUser, string bindPassword, string ouDn, string sam, string newPassword, bool setFlags)
+    {
+        if (s.AdSecurity == LdapSecurity.None) return "Смена пароля требует LDAPS или StartTLS. В «Входе» сейчас LDAP без шифрования.";
+        if (string.IsNullOrWhiteSpace(s.AdServers) || string.IsNullOrWhiteSpace(s.AdDomain)) return "Вход через AD не настроен.";
+        ouDn = ouDn.Trim();
+        if (ouDn.Length == 0) return "Не задан OU пула.";
+        if (string.IsNullOrWhiteSpace(bindUser) || string.IsNullOrEmpty(bindPassword)) return "Не задана учётка сброса пароля.";
+        if (newPassword.Length < 8) return "Новый пароль слишком короткий.";
+        var bindName = bindUser.Contains('\\') || bindUser.Contains('@') ? bindUser.Trim() : $"{bindUser.Trim()}@{s.AdDomain}";
+        try
+        {
+            using var conn = Connect(s);
+            conn.Bind(new NetworkCredential(bindName, bindPassword));
+            var filter = $"(&(objectCategory=person)(objectClass=user)(sAMAccountName={Escape(sam)}))";
+            var found = Search(conn, ouDn, filter, "distinguishedName", "userAccountControl").Take(2).ToList();
+            if (found.Count == 0) return $"В OU нет учётки {sam}.";
+            if (found.Count > 1) return $"В OU несколько учёток {sam}.";
+            var dn = found[0].DistinguishedName;
+            if (setFlags && int.TryParse(Attr(found[0], "userAccountControl"), out var uac))
+            {
+                const int cannotChange = 0x40;
+                const int neverExpires = 0x10000;
+                var want = uac | cannotChange | neverExpires;
+                if (want != uac)
+                {
+                    var flag = new DirectoryAttributeModification { Name = "userAccountControl", Operation = DirectoryAttributeOperation.Replace };
+                    flag.Add(want.ToString());
+                    conn.SendRequest(new ModifyRequest(dn, flag));
+                }
+            }
+            var pwd = new DirectoryAttributeModification { Name = "unicodePwd", Operation = DirectoryAttributeOperation.Replace };
+            pwd.Add(Encoding.Unicode.GetBytes("\"" + newPassword + "\""));
+            conn.SendRequest(new ModifyRequest(dn, pwd));
+            return "";
+        }
+        catch (LdapException ex) when (ex.ErrorCode == 49)
+        {
+            return "Учётка сброса: неверный логин или пароль.";
+        }
+        catch (LdapException ex) when (ex.ErrorCode is 81 or 91)
+        {
+            return "Контроллер домена недоступен: " + s.AdServers + ".";
+        }
+        catch (DirectoryOperationException ex)
+        {
+            return ex.Response?.ResultCode switch
+            {
+                ResultCode.InsufficientAccessRights => "У учётки сброса нет права менять пароль в этом OU.",
+                ResultCode.ConstraintViolation => "Домен не принял пароль (политика паролей).",
+                ResultCode.UnwillingToPerform => "Контроллер отказал. Для смены пароля нужно шифрование LDAP и право Reset Password.",
+                _ => "Ошибка LDAP: " + ex.Message
+            };
+        }
+        catch (Exception ex)
+        {
+            return "Ошибка LDAP: " + ex.Message;
+        }
+    }
+
+    /// <summary>Люди группы, которые лежат в OU пула. Пустое имя группы — пустой список.</summary>
+    public sealed record PoolList(List<string> InOu, int Outside, int Disabled, string Error);
+
+    public static PoolList PoolMembers(AuthSettings s, string bindUser, string bindPassword, string ouDn, string groupSam)
+    {
+        groupSam = groupSam.Trim();
+        if (groupSam.Length == 0) return new PoolList(new(), 0, 0, "");
+        if (s.AdSecurity == LdapSecurity.None) return new PoolList(new(), 0, 0, "Чтение группы требует LDAPS или StartTLS.");
+        if (string.IsNullOrWhiteSpace(s.AdServers) || string.IsNullOrWhiteSpace(s.AdDomain))
+            return new PoolList(new(), 0, 0, "Вход через AD не настроен.");
+        ouDn = ouDn.Trim();
+        if (ouDn.Length == 0) return new PoolList(new(), 0, 0, "Не задан OU пула.");
+        if (string.IsNullOrWhiteSpace(bindUser) || string.IsNullOrEmpty(bindPassword))
+            return new PoolList(new(), 0, 0, "Не задана учётка сброса пароля.");
+        var bindName = bindUser.Contains('\\') || bindUser.Contains('@') ? bindUser.Trim() : $"{bindUser.Trim()}@{s.AdDomain}";
+        try
+        {
+            using var conn = Connect(s);
+            conn.Bind(new NetworkCredential(bindName, bindPassword));
+            var groups = Search(conn, s.BaseDn, $"(&(objectClass=group)(sAMAccountName={Escape(groupSam)}))", "distinguishedName").Take(2).ToList();
+            if (groups.Count == 0) return new PoolList(new(), 0, 0, $"Группа {groupSam} не найдена.");
+            if (groups.Count > 1) return new PoolList(new(), 0, 0, $"Групп с именем {groupSam} несколько.");
+            var filter = $"(&(objectCategory=person)(objectClass=user)(memberOf:1.2.840.113556.1.4.1941:={Escape(groups[0].DistinguishedName)}))";
+            var inOu = new List<string>();
+            var outside = 0;
+            var disabled = 0;
+            var ou = ouDn.Trim();
+            foreach (var e in Search(conn, s.BaseDn, filter, "sAMAccountName", "distinguishedName", "userAccountControl"))
+            {
+                var sam = Attr(e, "sAMAccountName");
+                if (sam.Length == 0) continue;
+                if (int.TryParse(Attr(e, "userAccountControl"), out var uac) && (uac & 2) != 0) { disabled++; continue; }
+                var dn = e.DistinguishedName;
+                var inside = dn.Equals(ou, StringComparison.OrdinalIgnoreCase)
+                    || dn.EndsWith("," + ou, StringComparison.OrdinalIgnoreCase);
+                if (!inside) { outside++; continue; }
+                inOu.Add(sam);
+            }
+            return new PoolList(inOu, outside, disabled, "");
+        }
+        catch (LdapException ex) when (ex.ErrorCode == 49)
+        {
+            return new PoolList(new(), 0, 0, "Учётка сброса: неверный логин или пароль.");
+        }
+        catch (LdapException ex) when (ex.ErrorCode is 81 or 91)
+        {
+            return new PoolList(new(), 0, 0, "Контроллер домена недоступен: " + s.AdServers + ".");
+        }
+        catch (Exception ex)
+        {
+            return new PoolList(new(), 0, 0, "Ошибка LDAP: " + ex.Message);
+        }
+    }
 }

@@ -25,8 +25,8 @@ public sealed class AppSettings
     public string SqlGroupDescriptionTemplate { get; set; } = "SQL sysadmin for {ComputerName}";
 
     /// <summary>
-    /// NetBIOS-имя домена для SQL CREATE LOGIN (HCI\group). Пусто = первый лейбл DomainDns.
-    /// SQL обычно не принимает DNS-форму (hci.interros.ru\group).
+    /// NetBIOS-имя домена для SQL CREATE LOGIN (TEST\group). Пусто = первый лейбл DomainDns.
+    /// SQL обычно не принимает DNS-форму (test.loc\group).
     /// </summary>
     public string DomainNetBios { get; set; } = string.Empty;
 

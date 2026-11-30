@@ -37,7 +37,9 @@
     /// <summary>Connections: ещё одна вкладка сеанса с этим хостом (0.7.8).</summary>
     [Parameter] public EventCallback NewTab { get; set; }
 
-    private bool CanSession(StoredHost h) => S.CanOn(h.IsWindows ? Perm.Rdp : Perm.Terminal, h);
+    private bool CanSession(StoredHost h) => h.IsWindows
+        ? S.CanOn(Perm.Rdp, h) || S.CanOn(Perm.RdpPoolAdmin, h) || S.CanOn(Perm.RdpPoolUser, h)
+        : S.CanOn(Perm.Terminal, h);
 
     private static string Px(double v) => Math.Max(4, v).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
 

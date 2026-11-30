@@ -9,7 +9,7 @@
 </div>
 <div class="muted small">@(_status is null ? "проверяю…" : $"pwsh: {_status.Pwsh ?? "не установлен"} · PowerCLI: {_status.PowerCli ?? "не установлен"}")</div>
 <div class="form-grid" style="margin-top:6px">
-    <label>Прокси</label><input class="input" @bind="_proxy" placeholder="http://proxy.corp.local:3128 — пусто: напрямую" autocomplete="off" />
+    <label>Прокси</label><input class="input" @bind="_proxy" placeholder="http://proxy.test.loc:3128 — пусто: напрямую" autocomplete="off" />
 </div>
 <div class="wrap" style="margin-top:8px;gap:6px">
     <button class="btn primary" @onclick="Online" disabled="@(_busy || _status?.Pwsh is null)">Скачать из интернета</button>

@@ -25,6 +25,8 @@ public sealed class GuacTicket
     public string? WatchId { get; init; }
     /// <summary>Контейнер браузера (podman): удалить при закрытии сеанса.</summary>
     public string? BrowserContainer { get; set; }
+    /// <summary>Учётка пула RDP (sAMAccountName). Пусто — вход своим паролем, пул не занимался.</summary>
+    public string? PoolSam { get; init; }
     public DateTime Expires { get; } = DateTime.UtcNow.AddSeconds(60);
 }
 

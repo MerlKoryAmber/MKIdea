@@ -10,10 +10,10 @@
                FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,8"/>
     <TextBlock Text="Адрес vCenter" FontWeight="SemiBold" Margin="0,0,0,2"/>
     <TextBox x:Name="ServerBox" AutomationProperties.AutomationId="VcServer"/>
-    <TextBlock Text="Имя или IP, например vcenter.merl.loc." Foreground="{DynamicResource MutedBrush}" FontSize="11.5" Margin="0,2,0,8"/>
+    <TextBlock Text="Имя или IP, например vcenter.test.loc." Foreground="{DynamicResource MutedBrush}" FontSize="11.5" Margin="0,2,0,8"/>
     <TextBlock Text="Пользователь" FontWeight="SemiBold" Margin="0,0,0,2"/>
     <TextBox x:Name="UserBox" AutomationProperties.AutomationId="VcUser"/>
-    <TextBlock Text="Например administrator@vsphere.local. Пароль не хранится: спрашивается при первом подключении и живёт до закрытия программы."
+    <TextBlock Text="Например administrator@test.loc. Пароль не хранится: спрашивается при первом подключении и живёт до закрытия программы."
                Foreground="{DynamicResource MutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,8"/>
     <CheckBox x:Name="CertBox" Content="Самоподписанный сертификат — не проверять" AutomationProperties.AutomationId="VcCert"/>
     <TextBlock Text="PowerShell-действия выполняются на отмеченных vCenter во вкладке Actions. Модули PowerCLI — вкладка PowerShell → «vSphere…»."

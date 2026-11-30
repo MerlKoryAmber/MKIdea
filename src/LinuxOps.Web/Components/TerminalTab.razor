@@ -4,6 +4,7 @@
 @inject IJSRuntime JS
 @inject LinuxOps.Web.Services.Guac.GuacTickets Tickets
 @inject LinuxOps.Web.Services.Guac.GuacLive Live
+@inject RdpPool Pool
 @implements IAsyncDisposable
 
 <div class="page conn-grid">
@@ -51,15 +52,33 @@
                 <div class="conn-empty" @onclick:stopPropagation="true">
                     <form class="rdp-login" @onsubmit="RdpGo" @onsubmit:preventDefault="true">
                         <div class="section-title" style="margin-bottom:4px">RDP: @rt.Host.Config.Title</div>
-                        <div class="muted small" style="margin-bottom:10px">Своя доменная учётная запись; пароль не сохраняется.</div>
-                        <div class="lbl">Учётная запись</div>
-                        <input class="input" @bind="_rdpLogin" @bind:event="oninput" placeholder="@(_rdpDomain.Length > 0 ? $"логин — домен {_rdpDomain} подставится сам" : "DOMAIN\\user или user@domain")" autocomplete="username" />
-                        <div class="muted small" style="margin-top:4px;min-height:16px">@RdpHow</div>
-                        <div class="lbl">Пароль</div>
-                        <input class="input" type="password" @bind="_rdpPass" autocomplete="current-password" id="rdp-pass" />
+                        @if (S.CanOn(Perm.Rdp, rt.Host))
+                        {
+                            <div class="muted small" style="margin-bottom:10px">Своя доменная учётная запись. Пароль уходит только на этот хост и нигде не сохраняется.</div>
+                            <div class="lbl">Учётная запись</div>
+                            <input class="input" @bind="_rdpLogin" @bind:event="oninput" placeholder="@(_rdpDomain.Length > 0 ? $"логин — домен {_rdpDomain} подставится сам" : "DOMAIN\\user или user@domain")" autocomplete="username" />
+                            <div class="muted small" style="margin-top:4px;min-height:16px">@RdpHow</div>
+                            <div class="lbl">Пароль</div>
+                            <input class="input" type="password" @bind="_rdpPass" autocomplete="current-password" id="rdp-pass" />
+                        }
+                        @if (S.CanOn(Perm.RdpPoolAdmin, rt.Host) || S.CanOn(Perm.RdpPoolUser, rt.Host))
+                        {
+                            <div class="muted small" style="margin:10px 0">Учётка из пула. Пароль не показывается. Админ — пароль меняется, когда сеанс закроется. Пользователь — пароль по сроку. Одну учётку нельзя взять двоим.</div>
+                        }
                         <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end">
                             <button type="button" class="btn" style="width:100px" @onclick="CancelRdp">Отмена</button>
-                            <button type="submit" class="btn primary" style="width:120px" disabled="@(_cur?.Busy == true)">Войти</button>
+                            @if (S.CanOn(Perm.RdpPoolAdmin, rt.Host))
+                            {
+                                <button type="button" class="btn" @onclick="() => RdpPoolGo(RdpPool.KindAdmin)" disabled="@(_cur?.Busy == true)">Войти админом из пула</button>
+                            }
+                            @if (S.CanOn(Perm.RdpPoolUser, rt.Host))
+                            {
+                                <button type="button" class="btn" @onclick="() => RdpPoolGo(RdpPool.KindUser)" disabled="@(_cur?.Busy == true)">Войти пользователем из пула</button>
+                            }
+                            @if (S.CanOn(Perm.Rdp, rt.Host))
+                            {
+                                <button type="submit" class="btn primary" style="width:120px" disabled="@(_cur?.Busy == true)">Войти</button>
+                            }
                         </div>
                     </form>
                 </div>
@@ -173,13 +192,16 @@
         catch (Exception) { return false; }
     }
 
-    private static string Need(StoredHost h) => h.IsWindows ? Perm.Rdp : Perm.Terminal;
-    private bool CanOpen(StoredHost h) => S.CanOn(Need(h), h);
+    private bool CanOpen(StoredHost h) => h.IsWindows
+        ? S.CanOn(Perm.Rdp, h) || S.CanOn(Perm.RdpPoolAdmin, h) || S.CanOn(Perm.RdpPoolUser, h)
+        : S.CanOn(Perm.Terminal, h);
     private bool CanConnect => Host is { } h && CanOpen(h) && !_tabs.Any(x => x.Host.Id == h.Id && x.Busy);
     private string ConnectHint => Host is null ? "Выберите хост"
         : !CanOpen(Host) ? (Host.IsWindows ? "Нет права «RDP» на этот хост" : "Нет права «Терминал» на этот хост")
         : _tabs.Any(t => t.Host.Id == Host.Id) ? "Перейти на вкладку хоста (закрытый сеанс — подключить снова)"
-        : Host.IsWindows ? "Открыть RDP своей учётной записью" : "Открыть терминал SSH";
+        : Host.IsWindows
+            ? (S.CanOn(Perm.Rdp, Host) ? "Открыть RDP своей учётной записью" : "Открыть RDP учёткой из пула")
+            : "Открыть терминал SSH";
 
     /// <summary>Пришли из меню другой вкладки («Открыть терминал») — открыть хост, когда вкладка на экране.</summary>
     protected override async Task OnAfterRenderAsync(bool first)
@@ -304,6 +326,21 @@
         if (ticket is null) return;
         t.Pending = false;
         await Start(t, ticket);
+    }
+
+    private async Task RdpPoolGo(string kind)
+    {
+        if (_cur is not { Pending: true } t) return;
+        if (!S.SessionSlotFree(Live)) return;
+        t.Busy = true;
+        try
+        {
+            var ticket = S.OpenRdpPool(t.Host, Tickets, Pool, kind);
+            if (ticket is null) return;
+            t.Pending = false;
+            await Start(t, ticket);
+        }
+        finally { t.Busy = false; }
     }
 
     /// <summary>Открыть экран сеанса по пропуску (SSH и RDP — одинаково).</summary>

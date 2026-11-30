@@ -79,7 +79,7 @@ $LINE"
       { openssl x509 -in "$tmp/leaf.pem"; grep -q BEGIN "$tmp/chain.pem" 2>/dev/null && cat "$tmp/chain.pem"; } >"$tmp/full.pem"
       cert_put "$tmp/full.pem" "$tmp/k.pem"; rm -rf "$tmp"; log "certificate installed"; cert_show ;;
     csr)
-      local extra; ask extra "Extra names, comma separated (e.g. DNS:linuxops.corp.local), empty = none"
+      local extra; ask extra "Extra names, comma separated (e.g. DNS:linuxops.test.loc), empty = none"
       install -d -m 700 "$PKI_DIR"
       openssl req -new -newkey rsa:3072 -nodes -keyout "$PKI_DIR/pending.key" -out "$PKI_DIR/pending.csr" \
         -subj "/CN=$(hostname -f 2>/dev/null || hostname)" -addext "subjectAltName=$(san_list "$extra")" \

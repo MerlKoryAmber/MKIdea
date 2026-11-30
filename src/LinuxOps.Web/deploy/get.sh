@@ -4,7 +4,7 @@
 # Версия и ключи install.sh — после «-s --»:
 #   curl -fsSL …/get.sh | sudo bash -s -- --version 0.7.3 --no-firewall
 # Свой источник (внутренний GitLab) и токен на чтение (закрытый репозиторий) — через окружение:
-#   curl -fsSL …/get.sh | sudo LINUXOPS_WEB_RAW_BASE=https://gitlab.local/grp/mkidea/-/raw/main/releases/linuxops-web \
+#   curl -fsSL …/get.sh | sudo LINUXOPS_WEB_RAW_BASE=https://gitlab.test.loc/grp/mkidea/-/raw/main/releases/linuxops-web \
 #        LINUXOPS_WEB_TOKEN=… bash
 # Уже установлен — обновление из меню: sudo linuxops-web → Update. Проверить источник без установки — --check.
 set -euo pipefail

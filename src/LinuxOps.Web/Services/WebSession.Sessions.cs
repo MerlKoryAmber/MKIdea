@@ -148,33 +148,59 @@ public sealed partial class WebSession
         login = login.Trim();
         if (login.Length == 0 || password.Length == 0) { ShowNotice("Введите учётную запись и пароль."); return null; }
         var (user, domain) = SplitRdpLogin(login, RdpDomain);
-
-        var p = new Dictionary<string, string>
-        {
-            ["hostname"] = h.Config.Host,
-            ["port"] = (h.Config.Port is <= 0 ? 3389 : h.Config.Port).ToString(),
-            ["username"] = user,
-            ["password"] = password,
-            ["domain"] = domain,
-            // NLA: учётка проверяется до сеанса, отказ приходит понятной ошибкой; сертификат RDP в домене обычно самоподписанный
-            ["security"] = "nla",
-            ["ignore-cert"] = "true",
-            ["resize-method"] = "display-update",
-            ["disable-audio"] = "true",
-            // без GFX (H.264) — обычная графика RDP: проверена с guacamole-common-js 1.5 в браузере
-            ["disable-gfx"] = "true",
-            ["enable-wallpaper"] = "false",
-            ["enable-theming"] = "true",
-            ["enable-font-smoothing"] = "true",
-            ["recording-path"] = WebPaths.RecordingsDir,
-            ["create-recording-path"] = "true"
-        };
+        var p = RdpParams(h, user, domain, password);
         var t = new GuacTicket { Login = User.Login, Who = Who, Protocol = "rdp", HostId = h.Id, HostTitle = h.Config.Title, Params = p };
         p["recording-name"] = t.Id + ".guac";
         Recording(p, t);
         _audit.Write(Who, "RDP: вход", $"{h.Config.Title}: учётка {(domain.Length > 0 ? domain + "\\" : "")}{user}");
         return tickets.Issue(t);
     }
+
+    /// <summary>
+    /// RDP учёткой из пула. kind — admin или user, у каждого своё право. Пароль в браузер не уходит.
+    /// null — отказ (текст уже в Notice).
+    /// </summary>
+    public string? OpenRdpPool(StoredHost h, GuacTickets tickets, RdpPool pool, string kind)
+    {
+        if (!h.IsWindows) return null;
+        var admin = kind == RdpPool.KindAdmin;
+        if (!AllowedOn(admin ? Perm.RdpPoolAdmin : Perm.RdpPoolUser, h, admin ? "RDP: пул админов" : "RDP: пул пользователей")) return null;
+        if (RdpDomain.Length == 0) { ShowNotice("В настройках не задан домен AD."); return null; }
+        var (sam, password, error) = pool.Take(kind, h.Id, Who);
+        if (sam.Length == 0) { ShowNotice(error); return null; }
+        var p = RdpParams(h, sam, RdpDomain, password);
+        var t = new GuacTicket
+        {
+            Login = User.Login, Who = Who, Protocol = "rdp", HostId = h.Id, HostTitle = h.Config.Title,
+            Params = p, PoolSam = sam
+        };
+        pool.Bind(sam, t.Id);
+        p["recording-name"] = t.Id + ".guac";
+        Recording(p, t);
+        _audit.Write(Who, admin ? "RDP: пул админов" : "RDP: пул пользователей", $"{h.Config.Title}: учётка {RdpDomain}\\{sam}");
+        return tickets.Issue(t);
+    }
+
+    private Dictionary<string, string> RdpParams(StoredHost h, string user, string domain, string password) => new()
+    {
+        ["hostname"] = h.Config.Host,
+        ["port"] = (h.Config.Port is <= 0 ? 3389 : h.Config.Port).ToString(),
+        ["username"] = user,
+        ["password"] = password,
+        ["domain"] = domain,
+        // NLA: учётка проверяется до сеанса, отказ приходит понятной ошибкой; сертификат RDP в домене обычно самоподписанный
+        ["security"] = "nla",
+        ["ignore-cert"] = "true",
+        ["resize-method"] = "display-update",
+        ["disable-audio"] = "true",
+        // без GFX (H.264) — обычная графика RDP: проверена с guacamole-common-js 1.5 в браузере
+        ["disable-gfx"] = "true",
+        ["enable-wallpaper"] = "false",
+        ["enable-theming"] = "true",
+        ["enable-font-smoothing"] = "true",
+        ["recording-path"] = WebPaths.RecordingsDir,
+        ["create-recording-path"] = "true"
+    };
 
     /// <summary>
     /// Запись сеанса. Нажатия клавиш — если включено в настройках (пароли, набранные внутри сеанса, тоже попадут).

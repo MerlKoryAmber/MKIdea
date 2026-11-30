@@ -13,6 +13,8 @@ public static class Perm
     public const string HostsEdit = "hosts.edit";     // Inventory: хосты, папки, секреты
     public const string Terminal = "ssh.terminal";    // терминал SSH под учёткой хоста (обычно — полный доступ к хосту)
     public const string Rdp = "rdp";                  // RDP: пускает к машине, вход — своей доменной учёткой
+    public const string RdpPoolAdmin = "rdp.pool.admin"; // пул админов: доменная учётка, пароль на один сеанс
+    public const string RdpPoolUser = "rdp.pool.user";   // пул пользователей RDP: пароль меняется по сроку
     public const string FilesRead = "files.read";     // файлы: смотреть и скачивать
     public const string FilesWrite = "files.write";   // файлы: загружать, удалять, переименовывать
     public const string AuditView = "audit.view";     // журнал аудита и записи сеансов
@@ -31,6 +33,8 @@ public static class Perm
         (HostsEdit, "Inventory: хосты, папки, пароли и ключи (только встроенная «Админ»)"),
         (Terminal, "Терминал SSH (под учёткой хоста — обычно полный доступ)"),
         (Rdp, "RDP (вход своей доменной учёткой)"),
+        (RdpPoolAdmin, "RDP: пул админов (доменная учётка, пароль на один сеанс)"),
+        (RdpPoolUser, "RDP: пул пользователей (доменная учётка, пароль по сроку)"),
         (FilesRead, "Файлы: смотреть и скачивать"),
         (FilesWrite, "Файлы: загружать, удалять, переименовывать"),
         (AuditView, "Журнал аудита и записи сеансов (только назначение на «всё»)"),
@@ -51,7 +55,8 @@ public static class Perm
     public static string Short(string id) => id switch
     {
         HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить", HostsEdit => "Inventory",
-        Terminal => "терминал", Rdp => "RDP", FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
+        Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
+        FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",
         SessionsWatch => "сеансы: смотреть", SessionsClose => "сеансы: закрывать", Browser => "браузер", _ => id
     };
@@ -186,13 +191,13 @@ public enum LdapSecurity { Ldaps, StartTls, None }
 public sealed class AuthSettings
 {
     public bool AdEnabled { get; set; }
-    /// <summary>Контроллер(ы) домена через запятую: dc-01.merl.loc,192.168.0.175.</summary>
+    /// <summary>Контроллер(ы) домена через запятую: dc-01.test.loc,192.168.0.175.</summary>
     public string AdServers { get; set; } = "";
     public int AdPort { get; set; } = 636;
     public LdapSecurity AdSecurity { get; set; } = LdapSecurity.Ldaps;
-    /// <summary>DNS-имя домена: merl.loc — для входа user@merl.loc.</summary>
+    /// <summary>DNS-имя домена: test.loc — для входа user@test.loc.</summary>
     public string AdDomain { get; set; } = "";
-    /// <summary>Где искать пользователей и группы: DC=merl,DC=loc (пусто — из домена).</summary>
+    /// <summary>Где искать пользователей и группы: DC=test,DC=loc (пусто — из домена).</summary>
     public string AdBaseDn { get; set; } = "";
     /// <summary>Учётка для поиска групп и людей в настройках (только чтение каталога). Пусто — поиск выключен.</summary>
     public string AdLookupUser { get; set; } = "";

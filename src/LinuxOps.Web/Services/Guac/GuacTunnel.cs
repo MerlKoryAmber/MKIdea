@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
+using LinuxOps.Web.Services;
 
 namespace LinuxOps.Web.Services.Guac;
 
@@ -31,7 +32,7 @@ public static partial class GuacTunnel
         _ => "терминал"
     };
 
-    private static async Task Handle(HttpContext ctx, GuacTickets tickets, WebStore store, AuditLog audit, GuacLive live, BrowserHost browsers)
+    private static async Task Handle(HttpContext ctx, GuacTickets tickets, WebStore store, AuditLog audit, GuacLive live, BrowserHost browsers, RdpPool pool)
     {
         if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
         var q = ctx.Request.Query;
@@ -69,6 +70,7 @@ public static partial class GuacTunnel
                     await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None);
                 }
                 catch { }
+                if (ticket.PoolSam is { Length: > 0 }) pool.Schedule(sessionId);
                 return;
             }
             if (ticket.BrowserContainer is not null) browsers.MarkConnected(ticket.Id);
@@ -225,6 +227,8 @@ public static partial class GuacTunnel
             // контейнер браузера — только у владельца сеанса (не у зрителя)
             if (!watching && ticket.BrowserContainer is not null)
                 await browsers.StopAsync(ticket.Id, ticket.BrowserContainer);
+            // сеанс пула отпускается и если до журнала не дошло: пароль уже мог уйти в guacd
+            if (target is null && ticket.PoolSam is { Length: > 0 }) pool.Schedule(sessionId);
         }
     }
 

@@ -4,12 +4,12 @@
 <div class="form-grid">
     <label>Прокси</label>
     <div>
-        <input class="input" @bind="_address" placeholder="proxy.corp.local:3128" autocomplete="off" style="width:320px" />
+        <input class="input" @bind="_address" placeholder="proxy.test.loc:3128" autocomplete="off" style="width:320px" />
         <div class="muted small">Адрес и порт HTTP-прокси; логин и пароль не поддерживаются.</div>
     </div>
     <label>Кроме</label>
     <div>
-        <input class="input" @bind="_bypass" placeholder="*.corp.local, 10.1.2.3" autocomplete="off" style="width:320px" />
+        <input class="input" @bind="_bypass" placeholder="*.test.loc, 10.1.2.3" autocomplete="off" style="width:320px" />
         <div class="muted small">Имена и маски через запятую — к ним напрямую. Локальные адреса — всегда напрямую.</div>
     </div>
 </div>

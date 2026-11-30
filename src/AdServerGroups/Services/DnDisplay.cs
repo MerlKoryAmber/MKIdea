@@ -3,7 +3,7 @@ namespace AdServerGroups.Services;
 public static class DnDisplay
 {
     /// <summary>
-    /// OU=Prod,OU=Servers,OU=Infra,DC=Merl,DC=loc → merl.loc · Infra · Servers · Prod
+    /// OU=Prod,OU=Servers,OU=Infra,DC=test,DC=loc → test.loc · Infra · Servers · Prod
     /// </summary>
     public static string ToFriendly(string? dn)
     {

@@ -43,11 +43,11 @@ public static partial class OutProxy
         if (address.Length == 0) return null;
         if (!address.Contains("://", StringComparison.Ordinal)) address = "http://" + address;
         if (!Uri.TryCreate(address, UriKind.Absolute, out var u) || u.Host.Length == 0)
-            return "Адрес прокси не разобран — пример: proxy.corp.local:3128";
+            return "Адрес прокси не разобран — пример: proxy.test.loc:3128";
         if (u.Scheme != Uri.UriSchemeHttp) return "Поддерживается только HTTP-прокси (http://…).";
         if (u.UserInfo.Length > 0) return "Логин и пароль в адресе прокси не поддерживаются.";
         var masks = Masks(bypass);
-        if (masks.FirstOrDefault(m => !MaskRx().IsMatch(m)) is { } bad) return $"Исключение «{bad}» не разобрано — имена или маски: *.corp.local, 10.1.2.3";
+        if (masks.FirstOrDefault(m => !MaskRx().IsMatch(m)) is { } bad) return $"Исключение «{bad}» не разобрано — имена или маски: *.test.loc, 10.1.2.3";
         proxy = new WebProxy(new Uri($"http://{u.Authority}/"))
         {
             BypassProxyOnLocal = true,
@@ -60,7 +60,7 @@ public static partial class OutProxy
     public static List<string> Masks(string bypass) =>
         bypass.Split(new[] { ',', ';', ' ', '\n', '\r', '\t' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
 
-    // *.corp.local, .corp.local (то же), host, 10.1.2.3, 10.1.* — без CIDR. WebProxy сверяет маску со строкой
+    // *.test.loc, .test.loc (то же), host, 10.1.2.3, 10.1.* — без CIDR. WebProxy сверяет маску со строкой
     // «схема://хост[:порт]», поэтому схема и порт — необязательные части шаблона; «*» не переходит через «/».
     private static string ToRegex(string mask)
     {

@@ -96,7 +96,7 @@ else
                 @Level(f.Id, depth + 1)
             }
         }
-        foreach (var h in Shown.Where(h => FolderOf(h) == parent))
+        foreach (var h in Shown.Where(h => FolderOf(h) == parent).OrderBy(h => h.Config.Title, StringComparer.CurrentCultureIgnoreCase))
         {
             var c = h.Config;
             <div class="tree-row host @(ReferenceEquals(Selected, h) ? "selected" : "")" style="padding-left:@(depth * 19 + 20)px"

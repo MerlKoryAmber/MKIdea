@@ -37,7 +37,7 @@ curl -fsSL https://raw.githubusercontent.com/MerlKoryAmber/MKIdea/feature/linuxo
 - свой источник (внутренний GitLab) и токен на чтение — через окружение:
 
   ```bash
-  curl -fsSL <адрес get.sh> | sudo LINUXOPS_WEB_RAW_BASE=https://gitlab.local/<группа>/<проект>/-/raw/<ветка>/releases/linuxops-web LINUXOPS_WEB_TOKEN=<токен> bash
+  curl -fsSL <адрес get.sh> | sudo LINUXOPS_WEB_RAW_BASE=https://gitlab.test.loc/<группа>/<проект>/-/raw/<ветка>/releases/linuxops-web LINUXOPS_WEB_TOKEN=<токен> bash
   ```
 
   Источник и токен запоминаются для обновлений.

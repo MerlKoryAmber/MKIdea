@@ -36,7 +36,7 @@ else
                 <div class="section-title">Вход через AD</div>
                 <label class="check"><input type="checkbox" @bind="_a.AdEnabled" /> Пускать пользователей AD (роль — по группам в «Права»)</label>
                 <div class="form-grid">
-                    <label>Контроллеры</label><input class="input" @bind="_a.AdServers" placeholder="dc-01.merl.loc, 192.168.0.175" />
+                    <label>Контроллеры</label><input class="input" @bind="_a.AdServers" placeholder="dc-01.test.loc, 192.168.0.175" />
                     <label>Защита</label>
                     <select class="input" value="@_a.AdSecurity" @onchange="SetSecurity">
                         <option value="@LdapSecurity.Ldaps">LDAPS (636)</option>
@@ -44,8 +44,8 @@ else
                         <option value="@LdapSecurity.None">Без шифрования (389) — только лаба</option>
                     </select>
                     <label>Порт</label><input class="input" type="number" @bind="_a.AdPort" style="width:100px" />
-                    <label>Домен</label><input class="input" @bind="_a.AdDomain" placeholder="merl.loc" />
-                    <label>Где искать</label><input class="input" @bind="_a.AdBaseDn" placeholder="@(_a.BaseDn.Length > 0 ? _a.BaseDn : "DC=merl,DC=loc")" />
+                    <label>Домен</label><input class="input" @bind="_a.AdDomain" placeholder="test.loc" />
+                    <label>Где искать</label><input class="input" @bind="_a.AdBaseDn" placeholder="@(_a.BaseDn.Length > 0 ? _a.BaseDn : "DC=test,DC=loc")" />
                     <label>Учётка поиска</label><input class="input" @bind="_a.AdLookupUser" placeholder="svc-linuxops (только чтение каталога) — для поиска групп" autocomplete="off" />
                     <label>Её пароль</label><input class="input" type="password" @bind="_lookupPw" placeholder="@(_a.AdLookupPasswordEnc.Length > 0 ? "задан — оставьте пустым, чтобы не менять" : "не задан")" autocomplete="new-password" />
                 </div>
@@ -117,6 +117,10 @@ else
 
             case "keys":
                 <KeyRotatePanel S="S" />
+                break;
+
+            case "pool":
+                <RdpPoolPanel S="S" />
                 break;
 
             case "net":
@@ -253,6 +257,7 @@ else
         new("ps", "⌨", "PowerShell и PowerCLI", "Консоль на сервере и модули — только «Админ»"),
         new("fleet", "📊", "Проверка уязвимостей", "«Версии ПО» и CVE по всем хостам — по расписанию"),
         new("keys", "🔐", "Ключи SSH", "Срок смены ключа, созданного службой"),
+        new("pool", "🪟", "Пул RDP", "Две группы AD: админы — пароль на сеанс, пользователи — по сроку"),
         new("net", "🌐", "Выход в интернет", "Прокси сервера для сверки CVE и туннеля «через сервер»"),
         new("browser", "🕸", "Браузер", "Белый список адресов и буфер обмена для вкладки Browser"),
         new("rec", "🎞", "Сеансы и записи", "Предел сеансов на человека; записи: срок, объём, нажатия клавиш, где хранить")

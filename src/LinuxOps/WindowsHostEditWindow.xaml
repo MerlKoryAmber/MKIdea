@@ -26,7 +26,7 @@
       <TextBox x:Name="HostBox" AutomationProperties.AutomationId="WinHost"/>
       <TextBox x:Name="PortBox" Grid.Column="2" Text="3389" AutomationProperties.AutomationId="WinPort"/>
     </Grid>
-    <TextBlock Text="Полное имя, например dc-01.merl.loc. Remote Credential Guard и Restricted Admin работают только по имени (Kerberos), не по IP."
+    <TextBlock Text="Полное имя, например dc-01.test.loc. Remote Credential Guard и Restricted Admin работают только по имени (Kerberos), не по IP."
                Foreground="{DynamicResource MutedBrush}" FontSize="11.5" TextWrapping="Wrap" Margin="0,2,0,8"/>
     <TextBlock Text="Учётная запись для входа по паролю" FontWeight="SemiBold" Margin="0,0,0,2"/>
     <TextBox x:Name="UserBox" AutomationProperties.AutomationId="WinUser"/>

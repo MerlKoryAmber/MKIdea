@@ -13,7 +13,7 @@
   - firewalld пускает 80 и 443;
   - SSH: root только по ключу, пароли выключены.
 - **Сервис** — `/opt/linuxops-web`, служба `linuxops-web` под своим пользователем, слушает 127.0.0.1:5080.
-- **nginx перед сервисом:** TLS (сертификат от своего корневого CA лабы «MKIdea Lab Root CA», `linuxops-web`, `linuxops-web.lan`, 192.168.0.169), WebSocket для Blazor, 80 → 443. Конфиг — `deploy/nginx-linuxops-web.conf`.
+- **nginx перед сервисом:** TLS (сертификат от своего корневого CA лабы «MKIdea Lab Root CA», `linuxops-web`, `linuxops-web.test.loc`, 192.168.0.169), WebSocket для Blazor, 80 → 443. Конфиг — `deploy/nginx-linuxops-web.conf`.
 - **Адрес клиента за прокси** — из `X-Forwarded-For`, доверие только 127.0.0.1 и ::1.
 - **guacd 1.6.0** из EPEL 10 с модулями SSH и RDP, служба запущена на `[::1]:4822`.
 - **Корневой CA лабы** — на стенде в `/root/lab-ca` (ключ 600), 10 лет, `pathlen:0`, ограничение по именам: 192.168.0.0/24, `*.lan`, `linuxops-web`. Сертификат стенда — 825 дней. Копия CA для «Доверенных корневых» — `dist/lab-ca/MKIdea-Lab-Root-CA.crt`.

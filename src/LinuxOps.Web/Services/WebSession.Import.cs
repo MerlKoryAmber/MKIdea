@@ -20,7 +20,7 @@ public sealed partial class WebSession
     public static string ImportTemplate =>
         "﻿имя;адрес;порт;тип;папка;логин\r\n" +
         "web-01;10.0.0.11;22;linux;Отдел А/Web;root\r\n" +
-        "db-01;db-01.corp.local;;linux;Отдел А/DB;\r\n" +
+        "db-01;db-01.test.loc;;linux;Отдел А/DB;\r\n" +
         "ts-01;10.0.0.50;3389;windows;Отдел А/Windows;\r\n";
 
     private static readonly Dictionary<string, string> ImportColumns = new(StringComparer.OrdinalIgnoreCase)

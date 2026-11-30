@@ -105,7 +105,7 @@
             _ => S.Can(Perm.HostsView) && t.Key switch
             {
                 "ssh" => S.Can(Perm.FilesRead),
-                "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp),
+                "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp) || S.Can(Perm.RdpPoolAdmin) || S.Can(Perm.RdpPoolUser),
                 "browser" => S.Can(Perm.Browser),
                 "powershell" => S.Can(Perm.Vcenter),
                 "fleet" => S.Can(Perm.FleetView),

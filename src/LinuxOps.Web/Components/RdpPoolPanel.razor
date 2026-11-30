@@ -1,0 +1,139 @@
+@* ⚙ → «Пул RDP» (0.7.21): две группы одного OU. Админ — пароль на сеанс, пользователь — по сроку. *@
+@inject RdpPool Pool
+
+<div class="muted small" style="margin-bottom:6px">Учётки берутся из двух групп и только если лежат в этом OU. Админ — пароль меняется после каждого сеанса. Пользователь RDP — по сроку в днях, не после выхода. Пока сеанс идёт, ту же учётку не получит второй. Членство в локальных админах и Remote Desktop Users служба не выдаёт.</div>
+<div class="form-grid">
+    <label>OU пула</label>
+    <div>
+        <input class="input" @bind="_ou" placeholder="OU=LinuxOpsPool,DC=test,DC=loc" autocomplete="off" />
+        <div class="muted small">Право менять пароль — только на этот OU.</div>
+    </div>
+    <label>Группа админов</label>
+    <input class="input" @bind="_admin" placeholder="lo-pool-admins" autocomplete="off" style="width:220px" />
+    <label>Группа пользователей</label>
+    <input class="input" @bind="_userGroup" placeholder="lo-pool-users" autocomplete="off" style="width:220px" />
+    <label>Пароль пользователей, дней</label>
+    <div>
+        <input class="input" @bind="_days" placeholder="пусто — не менять" style="width:180px" autocomplete="off" />
+        <div class="muted small">Число от 1 до @RdpPool.MaxDays. Пусто или 0 — не менять. Открытый сеанс при смене не рвётся.</div>
+    </div>
+    <label>Учётка сброса</label>
+    <input class="input" @bind="_reset" placeholder="svc-lo-pool" autocomplete="off" style="width:220px" />
+    <label>Пароль сброса</label>
+    <input class="input" type="password" @bind="_resetPw" placeholder="@(_hasReset ? "задан — оставьте пустым, чтобы не менять" : "не задан")" autocomplete="new-password" style="width:280px" />
+    <label>Завершение сеанса</label>
+    <div>
+        <input class="input" @bind="_logoff" placeholder="svc-lo-logoff" autocomplete="off" style="width:220px" />
+        <div class="muted small">WinRM на серверах: гасит чужой сеанс. Обычный пользователь RDP сам этого не может. Пусто — админа завершает его же учётка.</div>
+    </div>
+    <label>Пароль завершения</label>
+    <input class="input" type="password" @bind="_logoffPw" placeholder="@(_hasLogoff ? "задан — оставьте пустым, чтобы не менять" : "не задан")" autocomplete="new-password" style="width:280px" />
+</div>
+<div class="wrap" style="margin-top:10px">
+    <button class="btn primary" @onclick="Save" disabled="@_busy">Сохранить</button>
+    <button class="btn" style="margin-left:6px" @onclick="Sync" disabled="@_busy">Обновить из AD</button>
+    <span class="muted small" style="margin-left:8px">@_msg</span>
+</div>
+
+<div class="section-title" style="margin-top:16px">Учётки</div>
+@if (_rows.Count > 0)
+{
+    <table class="grid keys" style="margin-top:12px">
+        <thead><tr><th>Учётка</th><th>Вид</th><th>Состояние</th><th>Кто</th><th>Хост</th><th>Ошибка</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var r in _rows)
+        {
+            <tr>
+                <td>@r.Sam</td>
+                <td>@RdpPool.KindText(r.Kind)@(r.Leaving ? ", уйдёт" : "")</td>
+                <td>@RdpPool.StateText(r.State)</td>
+                <td>@r.Who</td>
+                <td>@Host(r.HostId)</td>
+                <td>@r.Error</td>
+                <td>
+                    @if (r.State != "free")
+                    {
+                        <button class="btn sm" @onclick="() => Retry(r.Sam)" disabled="@_busy">Повторить</button>
+                    }
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+else
+{
+    <div class="muted small" style="margin-top:10px">Пул пуст. Укажите группы и нажмите «Обновить из AD».</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    private string _ou = "", _admin = "", _userGroup = "", _days = "", _reset = "", _resetPw = "", _logoff = "", _logoffPw = "", _msg = "";
+    private bool _hasReset, _hasLogoff, _busy;
+    private IReadOnlyList<RdpPoolAccount> _rows = [];
+
+    protected override void OnInitialized() => Load();
+
+    private void Load()
+    {
+        var c = Pool.Config();
+        _ou = c.OuDn;
+        _admin = c.AdminGroup;
+        _userGroup = c.UserGroup;
+        _days = c.UserDays > 0 ? c.UserDays.ToString() : "";
+        _reset = c.ResetUser;
+        _logoff = c.LogoffUser;
+        _hasReset = c.ResetPasswordEnc.Length > 0;
+        _hasLogoff = c.LogoffPasswordEnc.Length > 0;
+        _resetPw = "";
+        _logoffPw = "";
+        _rows = Pool.Rows();
+    }
+
+    private string Host(string id)
+    {
+        if (id.Length == 0) return "";
+        return S.Hosts.FirstOrDefault(h => h.Id == id)?.Config.Title ?? id;
+    }
+
+    private void Save()
+    {
+        if (!S.Can(Perm.Settings)) return;
+        var err = Pool.SaveConfig(_ou, _reset, _resetPw, _admin, _userGroup, _logoff, _logoffPw, _days, S.Who);
+        _msg = err.Length > 0 ? err : "Сохранено.";
+        if (err.Length == 0) Load();
+    }
+
+    private async Task Sync()
+    {
+        if (!S.Can(Perm.Settings) || _busy) return;
+        var saved = Pool.SaveConfig(_ou, _reset, _resetPw, _admin, _userGroup, _logoff, _logoffPw, _days, S.Who);
+        if (saved.Length > 0) { _msg = saved; return; }
+        _busy = true;
+        _msg = "Читаю группы…";
+        try
+        {
+            _msg = await Pool.SyncAsync(S.Who);
+            Load();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task Retry(string sam)
+    {
+        if (!S.Can(Perm.Settings) || _busy) return;
+        var err = Pool.Retry(sam, S.Who);
+        if (err.Length > 0) { _msg = err; return; }
+        _busy = true;
+        _msg = "Повторяю…";
+        try
+        {
+            for (var i = 0; i < 20 && !Pool.Working; i++) await Task.Delay(100);
+            for (var i = 0; i < 90 && Pool.Working; i++) await Task.Delay(500);
+            Load();
+            var row = _rows.FirstOrDefault(r => r.Sam.Equals(sam, StringComparison.OrdinalIgnoreCase));
+            _msg = row is null ? "Готово." : row.State == "free" ? $"{sam} свободна." : row.Error.Length > 0 ? row.Error : RdpPool.StateText(row.State);
+        }
+        finally { _busy = false; }
+    }
+}

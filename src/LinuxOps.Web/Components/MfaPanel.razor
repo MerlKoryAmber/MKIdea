@@ -11,7 +11,7 @@
 </div>
 <label class="check"><input type="checkbox" @bind="_on" /> Требовать подтверждение MK 2FA при входе пользователей AD</label>
 <div class="form-grid">
-    <label>Адрес API</label><input class="input" @bind="_url" placeholder="https://2fa.example.local/api/v1/mfa" autocomplete="off" />
+    <label>Адрес API</label><input class="input" @bind="_url" placeholder="https://2fa.test.loc/api/v1/mfa" autocomplete="off" />
     <label>Секрет</label><input class="input" type="password" @bind="_secret" placeholder="@(_hasSecret ? "задан — оставьте пустым, чтобы не менять" : "mfa_… — выдают в MK 2FA")" autocomplete="new-password" />
     <label>Текст в Express</label><input class="input" @bind="_action" placeholder="Вход в LinuxOps Web" maxlength="200" />
 </div>

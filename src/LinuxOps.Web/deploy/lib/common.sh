@@ -199,10 +199,10 @@ release_conf_default() {
 # Источник релизов LinuxOps Web. Токен (если репозиторий закрытый) — в /etc/linuxops-web/git-token (600), только на чтение.
 CONF_REV=2
 PROVIDER=repo              # repo — папка в ветке репозитория; github | gitlab — раздел Releases
-# repo: папка с LATEST, <архив> и <архив>.sha256. GitLab: https://gitlab.local/группа/проект/-/raw/ветка/releases/linuxops-web
+# repo: папка с LATEST, <архив> и <архив>.sha256. GitLab: https://gitlab.test.loc/группа/проект/-/raw/ветка/releases/linuxops-web
 RAW_BASE=https://github.com/MerlKoryAmber/MKIdea/raw/feature/linuxops-web/releases/linuxops-web
 # github | gitlab:
-API_URL=https://api.github.com   # gitlab: https://gitlab.example.local/api/v4
+API_URL=https://api.github.com   # gitlab: https://gitlab.test.loc/api/v4
 PROJECT=MerlKoryAmber/MKIdea     # gitlab: группа/проект
 TAG_PREFIX=linuxops-web-v
 ASSET_SUFFIX=linux-x64.tar.gz

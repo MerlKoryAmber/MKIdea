@@ -110,7 +110,7 @@ public static class ProxyScripts
     public static string Set => Lib + """
         P="${Proxy:-}"; NP="${NoProxy:-}"; E="${Env:-да}"
         P="${P%/}"
-        [ -n "$P" ] || fail "укажите адрес прокси, например http://proxy.corp.local:3128"
+        [ -n "$P" ] || fail "укажите адрес прокси, например http://proxy.test.loc:3128"
         printf '%s' "$P" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?$' || fail "адрес прокси — http(s)://имя:порт, без логина, пароля и пути: $P"
         if [ -n "$NP" ]; then printf '%s' "$NP" | grep -Eq '^[A-Za-z0-9.,:*/_ -]+$' || fail "исключения — имена, IP и сети через запятую: $NP"; fi
         NP=$(printf '%s' "$NP" | tr -d ' ')

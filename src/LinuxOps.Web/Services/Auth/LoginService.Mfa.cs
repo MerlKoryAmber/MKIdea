@@ -146,7 +146,7 @@ public sealed partial class LoginService
         return new("fail", message);
     }
 
-    /// <summary>ivanov, CORP\ivanov и ivanov@corp.ru — один человек.</summary>
+    /// <summary>ivanov, TEST\ivanov и ivanov@test.loc — один человек.</summary>
     private static bool SameLogin(string a, string b)
     {
         static string Sam(string s) { s = s.Trim(); var i = s.LastIndexOf('\\'); if (i >= 0) s = s[(i + 1)..]; var at = s.IndexOf('@'); return at > 0 ? s[..at] : s; }
