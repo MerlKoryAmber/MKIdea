@@ -8,58 +8,34 @@ namespace LinuxOps.Web.Services;
 public sealed record KeyInstallLine(string Host, string Text, bool Ok);
 
 /// <summary>
-/// Ключ, созданный службой (0.7.11): пара в памяти окна, на хост уходит только открытый.
-/// Применить — дописать authorized_keys текущим доступом, проверить вход новым, записать секрет, снять старую строку.
+/// Ключ службы (0.7.23): пара создаётся на сервере и ставится учётке из ⚙ → «Ключи SSH».
+/// Секрет входа хоста не меняется. Удаление ключа — только в базе, без подключения к хосту.
 /// </summary>
 public sealed partial class WebSession
 {
-    private string _genPrivate = "";
-
-    public bool HasGeneratedKey => _genPrivate.Length > 0;
-    public string GeneratedPublic { get; private set; } = "";
-    public string GeneratedFingerprint { get; private set; } = "";
-    public string GeneratedComment { get; private set; } = "";
-
-    /// <summary>Новая пара ed25519. В браузер попадает только открытый ключ. Пустая строка — успех, иначе причина.</summary>
-    public string CreateServerKey()
-    {
-        try
-        {
-            var comment = "linuxops-web " + DateTime.UtcNow.AddHours(3).ToString("yyyy-MM-dd");
-            var pair = SshKeyGen.Create(Path.Combine(WebPaths.DataDir, "keygen"), comment);
-            _genPrivate = pair.PrivateOpenSsh;
-            GeneratedPublic = pair.PublicLine;
-            GeneratedFingerprint = pair.Fingerprint;
-            GeneratedComment = comment;
-            _audit.Write(Who, "ключ SSH: создан", $"{comment}, {pair.Fingerprint}");
-            return "";
-        }
-        catch (Exception ex)
-        {
-            _audit.Write(Who, "ключ SSH: не создан", ex.Message);
-            return ex.Message;
-        }
-    }
-
-    public void ClearGeneratedKey()
-    {
-        _genPrivate = "";
-        GeneratedPublic = "";
-        GeneratedFingerprint = "";
-        GeneratedComment = "";
-    }
-
     /// <summary>
-    /// Поставить созданный ключ на отмеченные хосты Linux. Право «Inventory» — на каждый, без права хост пропускается.
-    /// Пароль в базе не стирается. Открытые сеансы не закрываются.
+    /// Создать одну пару и поставить её отмеченным хостам Linux. Логин — настройка sshkey.user.
+    /// Право «Inventory» — на каждый, без права хост пропускается.
     /// </summary>
-    public async Task<IReadOnlyList<KeyInstallLine>> InstallGeneratedKey(IReadOnlyList<StoredHost> hosts, string user, bool? sudo)
+    public async Task<IReadOnlyList<KeyInstallLine>> CreateServiceKey(IReadOnlyList<StoredHost> hosts)
     {
-        if (!HasGeneratedKey || !SshKeyGen.IsPublicLine(GeneratedPublic))
-            return [new("", "Сначала создайте ключ на сервере.", false)];
+        var login = (_store.GetSetting("sshkey.user") ?? "").Trim();
+        if (!SshKeyPlace.LoginOk(login))
+            return [new("", "Задайте логин службы в ⚙ → «Ключи SSH».", false)];
+
         var list = hosts.Where(h => !h.IsWindows && Hosts.Contains(h)).ToList();
         if (list.Count == 0) return [new("", "Не выбрано ни одного хоста Linux.", false)];
         if (!Allowed(Perm.HostsEdit, "ключ SSH")) return [new("", "Нет права «Inventory».", false)];
+
+        SshKeyPair pair;
+        var comment = SshKeyPlace.CommentPrefix + DateTime.UtcNow.AddHours(3).ToString("yyyy-MM-dd");
+        try { pair = SshKeyGen.Create(Path.Combine(WebPaths.DataDir, "keygen"), comment); }
+        catch (Exception ex)
+        {
+            _audit.Write(Who, "ключ SSH: не создан", ex.Message);
+            return [new("", ex.Message, false)];
+        }
+        _audit.Write(Who, "ключ SSH: создан", $"{comment}, {pair.Fingerprint}");
 
         var lines = new List<KeyInstallLine>();
         var todo = new List<StoredHost>();
@@ -84,7 +60,7 @@ public sealed partial class WebSession
         try
         {
             foreach (var h in free)
-                lines.Add(await Task.Run(() => SshKeyPlace.Apply(_store, _audit, Who, h, user, sudo, _genPrivate, GeneratedPublic, GeneratedFingerprint, GeneratedComment)));
+                lines.Add(await Task.Run(() => SshKeyPlace.PlaceService(_store, _audit, Who, h, login, pair.PrivateOpenSsh, pair.PublicLine, pair.Fingerprint, comment)));
         }
         finally
         {
@@ -92,5 +68,24 @@ public sealed partial class WebSession
         }
         Notify();
         return lines;
+    }
+
+    /// <summary>Стереть ключ службы в базе. На хост не ходит. Пустая строка — стёрто, иначе причина.</summary>
+    public string DeleteServiceKey(string hostId)
+    {
+        if (!Allowed(Perm.Settings, "ключ SSH: удалить")) return "Нет права «Настройки».";
+        var h = Hosts.FirstOrDefault(x => string.Equals(x.Id, hostId, StringComparison.Ordinal));
+        if (h is null) return "Хост не найден.";
+        if (!_store.DeleteServiceKeyLocal(h, out var cleared))
+            return "Ключа службы нет.";
+        if (cleared)
+        {
+            h.HasKey = false;
+            h.KeyName = "";
+            if (h.HasPassword) h.Config.Auth = "Password";
+        }
+        _audit.Write(Who, "ключ SSH: удалён", $"{h.Config.Title} ({h.Config.Host})" + (cleared ? ", секрет входа снят" : ""));
+        Notify();
+        return "";
     }
 }

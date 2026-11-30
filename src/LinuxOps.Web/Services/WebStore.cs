@@ -159,6 +159,71 @@ public sealed partial class WebStore
         Exec(c, "DELETE FROM settings WHERE key IN ($n, $a, $e)", ("$n", "keyname:" + id), ("$a", "keyat:" + id), ("$e", "keyerr:" + id));
     }
 
+    /// <summary>Закрытый ключ службы (0.7.23). Не секрет входа хоста.</summary>
+    public const string ServiceKeyKind = "svckey";
+
+    public string SecretOf(string owner, string kind)
+    {
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT value FROM secrets WHERE owner=$o AND kind=$k";
+        cmd.Parameters.AddWithValue("$o", owner);
+        cmd.Parameters.AddWithValue("$k", kind);
+        return cmd.ExecuteScalar() is string v ? _box.Unprotect(v) : "";
+    }
+
+    public HashSet<string> HostsWithSecret(string kind)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        using var c = Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT owner FROM secrets WHERE kind=$k";
+        cmd.Parameters.AddWithValue("$k", kind);
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) set.Add(r.GetString(0));
+        return set;
+    }
+
+    public void PutSecret(string owner, string kind, string plain)
+    {
+        using var c = Open();
+        SetSecret(c, owner, kind, plain);
+    }
+
+    /// <summary>
+    /// Стереть ключ службы в базе, без подключения к хосту.
+    /// Старый ключ службы лежал в секрете входа — тогда снимается и он. Пароль не трогается:
+    /// если он есть, вход хоста переключается на пароль.
+    /// </summary>
+    public bool DeleteServiceKeyLocal(StoredHost h, out bool clearedInventory)
+    {
+        clearedInventory = false;
+        var legacy = SshKeyPlace.IsServerKey(h.KeyName);
+        using var c = Open();
+        var hasSvc = SecretOf(c, h.Id, ServiceKeyKind).Length > 0;
+        if (!hasSvc && !legacy) return false;
+        if (hasSvc) SetSecret(c, h.Id, ServiceKeyKind, "");
+        if (legacy)
+        {
+            SetSecret(c, h.Id, "key", "");
+            Exec(c, "DELETE FROM settings WHERE key=$n", ("$n", "keyname:" + h.Id));
+            if (SecretOf(c, h.Id, "password").Length > 0)
+                Exec(c, "UPDATE hosts SET json=json_set(json, '$.Auth', 'Password') WHERE id=$id", ("$id", h.Id));
+            clearedInventory = true;
+        }
+        Exec(c, "DELETE FROM settings WHERE key IN ($a, $e)", ("$a", "keyat:" + h.Id), ("$e", "keyerr:" + h.Id));
+        return true;
+    }
+
+    private string SecretOf(SqliteConnection c, string owner, string kind)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT value FROM secrets WHERE owner=$o AND kind=$k";
+        cmd.Parameters.AddWithValue("$o", owner);
+        cmd.Parameters.AddWithValue("$k", kind);
+        return cmd.ExecuteScalar() is string v ? _box.Unprotect(v) : "";
+    }
+
     private void SetSecret(SqliteConnection c, string owner, string kind, string plain)
     {
         if (plain.Length == 0) Exec(c, "DELETE FROM secrets WHERE owner=$o AND kind=$k", ("$o", owner), ("$k", kind));

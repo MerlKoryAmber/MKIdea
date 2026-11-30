@@ -1,8 +1,13 @@
-@* ⚙ → «Ключи SSH» (0.7.12): срок в днях и смена ключа, созданного службой. *@
+@* ⚙ → «Ключи SSH» (0.7.12, логин и удаление — 0.7.23). *@
 @inject KeyRotate Keys
 
-<div class="muted small" style="margin-bottom:6px">Меняется только ключ, созданный в Inventory → «Учётка SSH…» → «Создать на сервере». Одна новая пара на все такие хосты: дописать, проверить вход, записать секрет, снять прежнюю строку службы. Свой файл, чужие строки и пароль в базе не трогаются. Служба была выключена в день срока — смена при следующем запуске, если срок уже вышел.</div>
+<div class="muted small" style="margin-bottom:6px">Логин — учётка, под которой хост ходит после «Создать ключ службы». Пусто — кнопка ничего не делает. Срок меняет уже поставленный ключ: пусто или 0 — не менять. Ключ, который раньше заменил ключ той же учётки, смена по-прежнему меняет. «Удалить» стирает ключ в базе и на хост не ходит.</div>
 <div class="form-grid">
+    <label>Логин службы</label>
+    <div>
+        <input class="input" @bind="_login" placeholder="пусто — не задан" style="width:220px" autocomplete="off" />
+        <div class="muted small">Латиница в нижнем регистре, до 32 знаков. С буквы или «_».</div>
+    </div>
     <label>Менять каждые, дней</label>
     <div>
         <input class="input" @bind="_days" placeholder="пусто — не менять" style="width:180px" autocomplete="off" />
@@ -21,7 +26,7 @@
 @if (_rows.Count > 0)
 {
     <table class="grid keys" style="margin-top:12px">
-        <thead><tr><th>Хост</th><th>Отпечаток</th><th>Когда меняли</th><th>Следующая</th><th>Ошибка</th></tr></thead>
+        <thead><tr><th>Хост</th><th>Отпечаток</th><th>Когда меняли</th><th>Следующая</th><th>Ошибка</th><th></th></tr></thead>
         <tbody>
         @foreach (var r in _rows)
         {
@@ -31,6 +36,17 @@
                 <td>@r.Changed</td>
                 <td>@r.Next</td>
                 <td>@r.Error</td>
+                <td>
+                    @if (_drop == r.Id)
+                    {
+                        <button class="btn sm" @onclick="() => Drop(r.Id)" disabled="@_busy">Удалить из базы</button>
+                        <button class="btn sm" style="margin-left:6px" @onclick="CancelDrop">Отмена</button>
+                    }
+                    else
+                    {
+                        <button class="btn sm" @onclick="() => _drop = r.Id" disabled="@_busy">Удалить</button>
+                    }
+                </td>
             </tr>
         }
         </tbody>
@@ -38,12 +54,12 @@
 }
 else
 {
-    <div class="muted small" style="margin-top:10px">Ключей службы пока нет. Они появляются после «Создать на сервере».</div>
+    <div class="muted small" style="margin-top:10px">Ключей службы пока нет. Они появляются после «Создать ключ службы».</div>
 }
 
 @code {
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
-    private string _days = "", _msg = "";
+    private string _days = "", _login = "", _msg = "", _drop = "";
     private bool _busy;
     private IReadOnlyList<KeyRotateRow> _rows = [];
 
@@ -51,15 +67,31 @@ else
     {
         var n = Keys.Days;
         _days = n > 0 ? n.ToString() : "";
+        _login = Keys.Login;
         _rows = Keys.Rows();
     }
 
     private void Save()
     {
         if (!S.Can(Perm.Settings)) return;
-        var err = Keys.SaveDays(_days, S.Who);
-        _msg = err.Length > 0 ? err : (Keys.Days > 0 ? $"Сохранено: каждые {Keys.Days} дн." : "Сохранено: не менять.");
-        if (err.Length == 0) _days = Keys.Days > 0 ? Keys.Days.ToString() : "";
+        var err = Keys.Save(_days, _login, S.Who);
+        _msg = err.Length > 0 ? err : (Keys.Days > 0 ? $"Сохранено: каждые {Keys.Days} дн." : "Сохранено: срок не менять.") + (Keys.Login.Length > 0 ? $", логин {Keys.Login}." : ", логин не задан.");
+        if (err.Length == 0)
+        {
+            _days = Keys.Days > 0 ? Keys.Days.ToString() : "";
+            _login = Keys.Login;
+        }
+        _rows = Keys.Rows();
+    }
+
+    private void CancelDrop() => _drop = "";
+
+    private void Drop(string id)
+    {
+        if (!S.Can(Perm.Settings)) return;
+        var err = S.DeleteServiceKey(id);
+        _drop = "";
+        _msg = err.Length > 0 ? err : "Ключ службы стёрт в базе. На хост не ходили.";
         _rows = Keys.Rows();
     }
 

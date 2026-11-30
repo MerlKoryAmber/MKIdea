@@ -61,23 +61,21 @@
                             <div class="lbl">Пароль</div>
                             <input class="input" type="password" @bind="_rdpPass" autocomplete="current-password" id="rdp-pass" />
                         }
-                        @if (S.CanOn(Perm.RdpPoolAdmin, rt.Host) || S.CanOn(Perm.RdpPoolUser, rt.Host))
+                        @if (PoolKind(rt.Host) is { } poolKind)
                         {
-                            <div class="muted small" style="margin:10px 0">Учётка из пула. Пароль не показывается. Админ — пароль меняется, когда сеанс закроется. Пользователь — пароль по сроку. Одну учётку нельзя взять двоим.</div>
+                            <div class="muted small" style="margin:10px 0">@(poolKind == RdpPool.KindAdmin
+                                ? "Учётка из пула админов. Пароль не показывается и меняется, когда сеанс закроется."
+                                : "Учётка из пула пользователей. Пароль не показывается и меняется по сроку.")</div>
                         }
-                        <div class="row" style="gap:8px;margin-top:12px;justify-content:flex-end">
-                            <button type="button" class="btn" style="width:100px" @onclick="CancelRdp">Отмена</button>
-                            @if (S.CanOn(Perm.RdpPoolAdmin, rt.Host))
+                        <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px;justify-content:flex-end">
+                            <button type="button" class="btn" style="flex:0 0 auto" @onclick="CancelRdp">Отмена</button>
+                            @if (PoolKind(rt.Host) is { } go)
                             {
-                                <button type="button" class="btn" @onclick="() => RdpPoolGo(RdpPool.KindAdmin)" disabled="@(_cur?.Busy == true)">Войти админом из пула</button>
-                            }
-                            @if (S.CanOn(Perm.RdpPoolUser, rt.Host))
-                            {
-                                <button type="button" class="btn" @onclick="() => RdpPoolGo(RdpPool.KindUser)" disabled="@(_cur?.Busy == true)">Войти пользователем из пула</button>
+                                <button type="button" class="btn" style="flex:0 0 auto" @onclick="() => RdpPoolGo(go)" disabled="@(_cur?.Busy == true)">Войти из пула</button>
                             }
                             @if (S.CanOn(Perm.Rdp, rt.Host))
                             {
-                                <button type="submit" class="btn primary" style="width:120px" disabled="@(_cur?.Busy == true)">Войти</button>
+                                <button type="submit" class="btn primary" style="flex:0 0 auto" disabled="@(_cur?.Busy == true)">Войти</button>
                             }
                         </div>
                     </form>
@@ -327,6 +325,12 @@
         t.Pending = false;
         await Start(t, ticket);
     }
+
+    /// <summary>Какой пул откроет кнопка. Право админов важнее: выбора на форме нет.</summary>
+    private string? PoolKind(StoredHost h) =>
+        S.CanOn(Perm.RdpPoolAdmin, h) ? RdpPool.KindAdmin
+        : S.CanOn(Perm.RdpPoolUser, h) ? RdpPool.KindUser
+        : null;
 
     private async Task RdpPoolGo(string kind)
     {

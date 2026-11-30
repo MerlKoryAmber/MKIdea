@@ -40,16 +40,9 @@
                     {
                         <div class="lbl">Закрытый ключ</div>
                         <div class="row key-file-row">
-                            <div class="input grow readonly ell">@(_key is { Length: > 0 } ? "загружен: " + _keyName : S.HasGeneratedKey ? "создан на сервере" : "не выбран — у хостов останется их ключ")</div>
+                            <div class="input grow readonly ell">@(_key is { Length: > 0 } ? "загружен: " + _keyName : "не выбран — у хостов останется их ключ")</div>
                             <label class="btn file-btn">Файл…<InputFile OnChange="PickKey" style="display:none" /></label>
-                            <button type="button" class="btn" @onclick="CreateKey" disabled="@_busy">Создать на сервере</button>
                         </div>
-                        @if (S.HasGeneratedKey && _key is not { Length: > 0 })
-                        {
-                            <div class="small" style="margin-top:6px">@S.GeneratedFingerprint · @S.GeneratedComment</div>
-                            <div class="key-pub">@S.GeneratedPublic</div>
-                            <button type="button" class="btn sm" data-copy="@S.GeneratedPublic" data-label="Копировать" onclick="lo.copyBtn(this)">Копировать</button>
-                        }
                     }
                     else
                     {
@@ -72,9 +65,10 @@
                 </div>
             </div>
         </div>
-        <div class="window-buttons">
+        <div class="window-buttons" style="flex-wrap:wrap">
             <button class="btn" style="width:100px" @onclick="Close">@(_done.Length > 0 ? "Закрыть" : "Отмена")</button>
-            <button class="btn primary" style="width:180px" @onclick="Apply" disabled="@(_on.Count == 0 || _busy)">@(_busy ? "Ставлю ключ…" : $"Применить к {_on.Count}")</button>
+            <button class="btn" @onclick="CreateService" disabled="@(_on.Count == 0 || _busy)">@(_busy ? "Ставлю ключ…" : "Создать ключ службы")</button>
+            <button class="btn primary" style="width:180px" @onclick="Apply" disabled="@(_on.Count == 0 || _busy)">@(_busy ? "Пишу…" : $"Применить к {_on.Count}")</button>
         </div>
     </div>
 </div>
@@ -91,9 +85,7 @@
     private string? _key, _keyName;
     private bool _busy;
 
-    private string Hint => S.HasGeneratedKey && _key is not { Length: > 0 }
-        ? "Открытый ключ дописывается на отмеченные хосты текущим доступом. После проверки входа старая строка ключа службы снимается. Чужие строки не трогаются. Закрытый ключ в браузер не попадает."
-        : "Файл ключа пишется только в хранилище сервиса — на хосты ничего не уходит. «Создать на сервере» ставит открытый ключ на хосты и снимает прежний ключ службы.";
+    private string Hint => "«Применить» пишет логин, пароль или свой файл ключа и sudo только в инвентарь — на хосты ничего не уходит. «Создать ключ службы» ставит ключ на учётку из ⚙ → «Ключи SSH» и переводит хост на вход ей. Ключ прежнего пользователя на хосте не снимается.";
 
     private List<StoredHost> Linux => S.Hosts.Where(h => !h.IsWindows).ToList();
 
@@ -141,23 +133,31 @@
                 return;
             }
             _key = text; _keyName = e.File.Name;
-            S.ClearGeneratedKey();
         }
         catch (Exception ex) { _error = "Файл не прочитан: " + ex.Message; }
     }
 
     private Task Close() => OnClose.InvokeAsync();
 
-    private void CreateKey()
+    private async Task CreateService()
     {
         _error = _done = "";
         _lines.Clear();
-        _key = null; _keyName = null;
-        var err = S.CreateServerKey();
-        if (err.Length > 0) _error = err;
+        var hosts = S.Hosts.Where(h => _on.Contains(h.Id)).ToList();
+        _busy = true;
+        try
+        {
+            foreach (var line in await S.CreateServiceKey(hosts))
+            {
+                if (line.Host.Length == 0) _error = line.Text;
+                else _lines.Add(line);
+            }
+            if (_error.Length == 0 && _lines.Count > 0 && _lines.All(l => l.Ok)) _done = "Готово.";
+        }
+        finally { _busy = false; }
     }
 
-    private async Task Apply()
+    private void Apply()
     {
         _error = _done = "";
         _lines.Clear();
@@ -166,21 +166,9 @@
         if (_auth == "Password" && _password.Length == 0) { _error = "Введите пароль."; return; }
         var hosts = S.Hosts.Where(h => _on.Contains(h.Id)).ToList();
         var sudo = _sudo switch { "1" => true, "0" => false, _ => (bool?)null };
-        if (_auth == "Key" && S.HasGeneratedKey && _key is not { Length: > 0 })
-        {
-            _busy = true;
-            try
-            {
-                var lines = await S.InstallGeneratedKey(hosts, user, sudo);
-                _lines.AddRange(lines);
-                if (lines.Count > 0 && lines.All(l => l.Ok)) _done = "Готово.";
-            }
-            finally { _busy = false; }
-            return;
-        }
         if (_auth == "Key" && _key is not { Length: > 0 } && hosts.Any(h => !h.HasKey))
         {
-            _error = $"У {hosts.Count(h => !h.HasKey)} отмеченных хостов ключа нет — загрузите ключ или создайте на сервере.";
+            _error = $"У {hosts.Count(h => !h.HasKey)} отмеченных хостов ключа нет — загрузите файл ключа.";
             return;
         }
         var r = S.BulkCredential(hosts, user, _auth == "Key", _key, _keyName, _auth == "Password" ? _password : null, sudo);

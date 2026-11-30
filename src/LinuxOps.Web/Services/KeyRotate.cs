@@ -4,12 +4,12 @@ using LinuxOps.Services;
 namespace LinuxOps.Web.Services;
 
 /// <summary>Строка таблицы в ⚙ → «Ключи SSH». Закрытого ключа здесь нет.</summary>
-public sealed record KeyRotateRow(string Host, string Fingerprint, string Changed, string Next, string Error);
+public sealed record KeyRotateRow(string Id, string Host, string Fingerprint, string Changed, string Next, string Error);
 
 /// <summary>
-/// Смена ключа, созданного службой (0.7.12). Срок — число дней, пусто и 0 — не менять.
-/// «Сменить сейчас» и срок делают одно и то же: одна новая пара на все подходящие хосты,
-/// дописать, проверить вход, записать секрет, снять прежнюю строку службы. Свой файл и чужие строки не трогаются.
+/// Смена ключа службы (0.7.12, логин — 0.7.23). Срок — число дней, пусто и 0 — не менять.
+/// Новый ключ меняется на учётке службы, и вход хоста остаётся на ней.
+/// Старый ключ, который уже заменил секрет входа, меняется по-прежнему, пока его не удалят в базе.
 /// Служба была выключена в день срока — смена при следующем запуске, если срок уже вышел.
 /// </summary>
 public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, ILogger<KeyRotate> log) : BackgroundService
@@ -23,19 +23,25 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
 
     public int Days => ParseDays(store.GetSetting("sshkey.days")) ?? 0;
 
-    /// <summary>Пустая строка — сохранено. Иначе текст ошибки, настройка не менялась.</summary>
-    public string SaveDays(string raw, string who)
+    public string Login => (store.GetSetting("sshkey.user") ?? "").Trim();
+
+    /// <summary>Пустая строка — сохранено. Иначе текст ошибки, настройки не менялись.</summary>
+    public string Save(string daysRaw, string loginRaw, string who)
     {
-        var text = raw.Trim();
+        var text = daysRaw.Trim();
         int days;
         if (text.Length == 0 || text == "0") days = 0;
         else if (!int.TryParse(text, out days) || days < 1 || days > MaxDays)
             return "Число дней от 1 до " + MaxDays + ". Пусто или 0 — не менять.";
+        var login = loginRaw.Trim();
+        if (login.Length > 0 && !SshKeyPlace.LoginOk(login))
+            return "Логин службы: латиница в нижнем регистре, цифра, «_» и «-», до 32 знаков. С буквы или «_».";
         store.PutSetting("sshkey.days", days.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        store.PutSetting("sshkey.user", login);
         if (days > 0)
             foreach (var h in ServerHosts())
                 if (At(h) is null) Stamp(h);
-        audit.Write(who, "настройки: смена ключа SSH", days > 0 ? $"каждые {days} дн." : "выключена");
+        audit.Write(who, "настройки: смена ключа SSH", (days > 0 ? $"каждые {days} дн." : "срок выключен") + (login.Length > 0 ? $", логин {login}" : ", логин не задан"));
         return "";
     }
 
@@ -49,7 +55,7 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
             var fp = FingerprintOf(h);
             var changed = at is { } t ? When(t) : "ещё не отмечено";
             var next = days < 1 ? "срок не задан" : at is { } a ? When(a.AddDays(days)) : "после отметки";
-            list.Add(new(h.Config.Title, fp, changed, next, store.GetSetting("keyerr:" + h.Id) ?? ""));
+            list.Add(new(h.Id, h.Config.Title, fp, changed, next, store.GetSetting("keyerr:" + h.Id) ?? ""));
         }
         return list;
     }
@@ -129,10 +135,24 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
 
             var ok = 0;
             var bad = 0;
+            var login = Login;
+            var serviceIds = store.HostsWithSecret(WebStore.ServiceKeyKind);
             foreach (var h in free)
             {
                 ct.ThrowIfCancellationRequested();
-                var line = await Task.Run(() => SshKeyPlace.Apply(store, audit, who, h, "", null, pair.PrivateOpenSsh, pair.PublicLine, pair.Fingerprint, comment), ct);
+                KeyInstallLine line;
+                if (serviceIds.Contains(h.Id))
+                {
+                    if (!SshKeyPlace.LoginOk(login))
+                    {
+                        store.PutSetting("keyerr:" + h.Id, "логин службы не задан");
+                        bad++;
+                        continue;
+                    }
+                    line = await Task.Run(() => SshKeyPlace.PlaceService(store, audit, who, h, login, pair.PrivateOpenSsh, pair.PublicLine, pair.Fingerprint, comment), ct);
+                }
+                else
+                    line = await Task.Run(() => SshKeyPlace.Apply(store, audit, who, h, "", null, pair.PrivateOpenSsh, pair.PublicLine, pair.Fingerprint, comment), ct);
                 if (line.Ok) ok++;
                 else
                 {
@@ -153,7 +173,10 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
     }
 
     private List<StoredHost> ServerHosts()
-        => store.LoadHosts().Where(h => !h.IsWindows && SshKeyPlace.IsServerKey(h.KeyName)).ToList();
+    {
+        var ids = store.HostsWithSecret(WebStore.ServiceKeyKind);
+        return store.LoadHosts().Where(h => !h.IsWindows && (ids.Contains(h.Id) || SshKeyPlace.IsServerKey(h.KeyName))).ToList();
+    }
 
     private void Stamp(StoredHost h) => store.PutSetting("keyat:" + h.Id, DateTime.UtcNow.ToString("o"));
 
@@ -166,7 +189,8 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
     {
         try
         {
-            var blob = SshAuth.OpenSshPublicBlob(store.ForConnect(h));
+            var svc = store.SecretOf(h.Id, WebStore.ServiceKeyKind);
+            var blob = svc.Length > 0 ? SshKeyGen.PublicBlob(svc) : SshAuth.OpenSshPublicBlob(store.ForConnect(h));
             return blob is null ? "нет ключа" : SshKeyGen.Fingerprint(blob);
         }
         catch (Exception ex)
