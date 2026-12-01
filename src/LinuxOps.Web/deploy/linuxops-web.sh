@@ -94,7 +94,8 @@ $LINE"
       tmp=$(mktemp); cat "$c" >"$tmp"; [[ -n "$ch" ]] && cat "$ch" >>"$tmp"
       cert_put "$tmp" "$PKI_DIR/pending.key"; rm -f "$tmp" "$PKI_DIR/pending.key" "$PKI_DIR/pending.csr"
       log "certificate installed"; cert_show ;;
-    *) die "cert: show | local | pem | pfx | csr | signed" ;;
+    apply-request) cmd_cert_apply_request; return 0 ;;
+    *) die "cert: show | local | pem | pfx | csr | signed | apply-request" ;;
   esac
   logger -t linuxops-web "сертификат: $sub" 2>/dev/null || true
 }
@@ -218,7 +219,7 @@ cmd_help() {
   cat <<EOF
 Usage: linuxops-web [command]   (no command = menu)
   update [--version V | --file F | --force]   rollback   uninstall   purge
-  git-token   cert [show|local|pem|pfx|csr|signed]   admin [status|password|generate|totp-reset|enable|disable|lab-on|lab-off]
+  git-token   cert [show|local|pem|pfx|csr|signed|apply-request]   admin [status|password|generate|totp-reset|enable|disable|lab-on|lab-off]
   status   start   stop   restart   logs [service|audit|nginx|guacd]
   backup   restore [STAMP]   url   browser-image [build|save FILE|load FILE]   help
 EOF

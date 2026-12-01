@@ -1,0 +1,278 @@
+@* ⚙ → «Сертификат» (0.7.27): текущий HTTPS nginx; проверка и установка PFX или PEM через помощника root. *@
+@inject AuditLog Audit
+@inject NavigationManager Nav
+
+<div class="section-title">Сейчас установлен</div>
+@if (_curBusy && _cur is null)
+{
+    <div class="muted small">Читаю…</div>
+}
+else if (_curErr.Length > 0 && _cur is null)
+{
+    <div class="small">@_curErr</div>
+}
+else if (_cur is not null)
+{
+    @InfoBlock(_cur, current: true)
+}
+
+<div class="section-title" style="margin-top:16px">Установить новый</div>
+<div class="muted small" style="margin-bottom:8px">PFX/P12 с паролем или два файла PEM (сертификат с цепочкой и ключ). Сначала «Проверить», затем «Установить».</div>
+
+<div class="wrap" style="margin-bottom:8px">
+    <label class="check"><input type="radio" name="certkind" checked="@(_kind == "pfx")" @onchange='() => SetKind("pfx")' /> PFX</label>
+    <label class="check" style="margin-left:12px"><input type="radio" name="certkind" checked="@(_kind == "pem")" @onchange='() => SetKind("pem")' /> Сертификат + ключ</label>
+</div>
+
+@if (_kind == "pfx")
+{
+    <div class="form-grid">
+        <label>Файл PFX</label>
+        <div>
+            <label class="btn sm file-btn @(_busy ? "disabled" : "")">@(_pfxName.Length > 0 ? _pfxName : "Выбрать…")<InputFile OnChange="PickPfx" accept=".pfx,.p12,application/x-pkcs12" style="display:none" disabled="@_busy" /></label>
+            <div class="muted small">Один файл .pfx / .p12, до 64 КБ.</div>
+        </div>
+        <label>Пароль</label>
+        <div>
+            <input class="input" type="password" @bind="_password" autocomplete="new-password" style="width:240px" disabled="@_busy" />
+            <div class="muted small">Пароль контейнера PFX.</div>
+        </div>
+    </div>
+}
+else
+{
+    <div class="form-grid">
+        <label>Сертификат</label>
+        <div>
+            <label class="btn sm file-btn @(_busy ? "disabled" : "")">@(_crtName.Length > 0 ? _crtName : "Выбрать…")<InputFile OnChange="PickCrt" accept=".crt,.pem,.cer,application/x-pem-file,application/pkix-cert" style="display:none" disabled="@_busy" /></label>
+            <div class="muted small">PEM; цепочка — в том же файле после серверного.</div>
+        </div>
+        <label>Ключ</label>
+        <div>
+            <label class="btn sm file-btn @(_busy ? "disabled" : "")">@(_keyName.Length > 0 ? _keyName : "Выбрать…")<InputFile OnChange="PickKey" accept=".key,.pem,application/x-pem-file" style="display:none" disabled="@_busy" /></label>
+            <div class="muted small">Закрытый ключ PEM, до 64 КБ.</div>
+        </div>
+        <label>Пароль ключа</label>
+        <div>
+            <input class="input" type="password" @bind="_password" autocomplete="new-password" style="width:240px" disabled="@_busy" />
+            <div class="muted small">Только если ключ защищён паролем; иначе пусто.</div>
+        </div>
+    </div>
+}
+
+<div class="wrap" style="margin-top:10px">
+    <button class="btn" @onclick="Check" disabled="@_busy">@(_busy && _phase == "check" ? "Проверяю…" : "Проверить")</button>
+    @if (_checked && _check is { Ok: true })
+    {
+        @if (!_confirm)
+        {
+            <button class="btn primary" style="margin-left:6px" @onclick="() => _confirm = true" disabled="@_busy">Установить</button>
+        }
+        else
+        {
+            <span class="small" style="margin-left:8px">Заменить сертификат nginx? Соединение может переподключиться.</span>
+            <button class="btn primary" style="margin-left:6px" @onclick="Apply" disabled="@_busy">@(_busy && _phase == "apply" ? "Ставлю…" : "Да, установить")</button>
+            <button class="btn" style="margin-left:6px" @onclick="() => _confirm = false" disabled="@_busy">Нет</button>
+        }
+    }
+    <span class="muted small" style="margin-left:8px">@_msg</span>
+</div>
+
+@if (_sanWarn.Length > 0)
+{
+    <div class="small" style="margin-top:6px;color:var(--warn, #b36b00)">@_sanWarn</div>
+}
+@if (_check?.Info is { } info)
+{
+    <div style="margin-top:10px">@InfoBlock(info, current: false)</div>
+}
+@if (_installed)
+{
+    <div class="small" style="margin-top:10px"><b>Установлен, обновите страницу.</b> Соединение может переподключиться.</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+
+    private string _kind = "pfx", _password = "", _msg = "", _curErr = "", _sanWarn = "";
+    private string _pfxName = "", _crtName = "", _keyName = "", _phase = "";
+    private byte[]? _pfx, _crt, _key;
+    private string _checkedHash = "";
+    private bool _busy, _curBusy, _checked, _confirm, _installed;
+    private WebCertInfo? _cur;
+    private WebCertReply? _check;
+
+    protected override async Task OnInitializedAsync() => await LoadCurrent();
+
+    private async Task LoadCurrent()
+    {
+        if (!S.Can(Perm.Settings)) return;
+        _curBusy = true; _curErr = "";
+        try
+        {
+            var r = await WebCert.StatusAsync(TimeSpan.FromSeconds(20));
+            if (r.Ok && r.Info is not null) _cur = r.Info;
+            else _curErr = r.Message.Length > 0 ? r.Message : "Не удалось прочитать сертификат.";
+        }
+        finally { _curBusy = false; }
+    }
+
+    private void SetKind(string k)
+    {
+        _kind = k; _password = ""; _checked = false; _confirm = false; _check = null; _msg = ""; _sanWarn = ""; _checkedHash = "";
+        _pfx = null; _crt = null; _key = null; _pfxName = ""; _crtName = ""; _keyName = "";
+    }
+
+    private async Task PickPfx(InputFileChangeEventArgs e)
+    {
+        _checked = false; _confirm = false; _check = null; _sanWarn = ""; _msg = "";
+        try
+        {
+            await using var s = e.File.OpenReadStream(WebCert.MaxBytes + 1);
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            if (ms.Length > WebCert.MaxBytes) { _msg = "Файл больше 64 КБ."; _pfx = null; _pfxName = ""; return; }
+            _pfx = ms.ToArray(); _pfxName = e.File.Name;
+        }
+        catch (Exception ex) { _msg = "Не удалось прочитать файл: " + ex.Message; _pfx = null; _pfxName = ""; }
+    }
+
+    private async Task PickCrt(InputFileChangeEventArgs e)
+    {
+        _checked = false; _confirm = false; _check = null; _sanWarn = ""; _msg = "";
+        try
+        {
+            await using var s = e.File.OpenReadStream(WebCert.MaxBytes + 1);
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            if (ms.Length > WebCert.MaxBytes) { _msg = "Файл больше 64 КБ."; _crt = null; _crtName = ""; return; }
+            _crt = ms.ToArray(); _crtName = e.File.Name;
+        }
+        catch (Exception ex) { _msg = "Не удалось прочитать файл: " + ex.Message; _crt = null; _crtName = ""; }
+    }
+
+    private async Task PickKey(InputFileChangeEventArgs e)
+    {
+        _checked = false; _confirm = false; _check = null; _sanWarn = ""; _msg = "";
+        try
+        {
+            await using var s = e.File.OpenReadStream(WebCert.MaxBytes + 1);
+            using var ms = new MemoryStream();
+            await s.CopyToAsync(ms);
+            if (ms.Length > WebCert.MaxBytes) { _msg = "Файл больше 64 КБ."; _key = null; _keyName = ""; return; }
+            _key = ms.ToArray(); _keyName = e.File.Name;
+        }
+        catch (Exception ex) { _msg = "Не удалось прочитать файл: " + ex.Message; _key = null; _keyName = ""; }
+    }
+
+    private string ContentHash()
+    {
+        using var sha = System.Security.Cryptography.SHA256.Create();
+        if (_kind == "pfx" && _pfx is not null)
+            return Convert.ToHexString(sha.ComputeHash(_pfx)) + "|" + _password.Length;
+        if (_crt is not null && _key is not null)
+        {
+            var buf = new byte[_crt.Length + _key.Length];
+            Buffer.BlockCopy(_crt, 0, buf, 0, _crt.Length);
+            Buffer.BlockCopy(_key, 0, buf, _crt.Length, _key.Length);
+            return Convert.ToHexString(sha.ComputeHash(buf)) + "|" + _password.Length;
+        }
+        return "";
+    }
+
+    private async Task Check()
+    {
+        if (!S.Can(Perm.Settings)) { _msg = "Нет права «Настройки»."; return; }
+        _busy = true; _phase = "check"; _msg = ""; _sanWarn = ""; _checked = false; _confirm = false; _check = null; _installed = false;
+        try
+        {
+            WebCertReply r;
+            if (_kind == "pfx")
+            {
+                if (_pfx is null) { _msg = "Выберите файл PFX."; return; }
+                if (string.IsNullOrEmpty(_password)) { _msg = "Укажите пароль PFX."; return; }
+                r = await WebCert.CheckPfxAsync(_pfx, _password, TimeSpan.FromSeconds(30));
+            }
+            else
+            {
+                if (_crt is null || _key is null) { _msg = "Выберите сертификат и ключ."; return; }
+                r = await WebCert.CheckPemAsync(_crt, _key, string.IsNullOrEmpty(_password) ? null : _password, TimeSpan.FromSeconds(30));
+            }
+            _check = r;
+            if (!r.Ok)
+            {
+                _msg = r.Message.Length > 0 ? r.Message : "Проверка не прошла.";
+                Audit.Write(S.Who, "сертификат: отказ", _msg);
+                return;
+            }
+            _checked = true;
+            _checkedHash = ContentHash();
+            _msg = "Проверка прошла.";
+            if (r.Info is not null)
+            {
+                var host = new Uri(Nav.Uri).Host;
+                if (!WebCert.HostInSan(host, r.Info.San))
+                    _sanWarn = $"Адрес, по которому открыт веб («{host}»), не входит в имена сертификата (SAN). Браузер может показать предупреждение.";
+            }
+        }
+        finally { _busy = false; _phase = ""; }
+    }
+
+    private async Task Apply()
+    {
+        if (!S.Can(Perm.Settings)) { _msg = "Нет права «Настройки»."; return; }
+        if (!_checked || _check is not { Ok: true } || ContentHash() != _checkedHash)
+        {
+            _msg = "Сначала успешно проверьте те же файлы.";
+            _confirm = false; _checked = false;
+            return;
+        }
+        _busy = true; _phase = "apply"; _msg = ""; _confirm = false;
+        try
+        {
+            WebCertReply r;
+            if (_kind == "pfx")
+                r = await WebCert.ApplyPfxAsync(_pfx!, _password, TimeSpan.FromSeconds(45));
+            else
+                r = await WebCert.ApplyPemAsync(_crt!, _key!, string.IsNullOrEmpty(_password) ? null : _password, TimeSpan.FromSeconds(45));
+
+            if (!r.Ok)
+            {
+                _msg = r.Message.Length > 0 ? r.Message : "Установка не удалась.";
+                Audit.Write(S.Who, "сертификат: отказ", _msg);
+                _checked = false; _check = null;
+                return;
+            }
+            var info = r.Info;
+            var detail = info is null ? "" : $"{info.Subject}, отпечаток {info.Fingerprint}, до {info.NotAfter}";
+            Audit.Write(S.Who, "сертификат: установлен", detail);
+            _msg = "Установлен.";
+            _installed = true;
+            _checked = false; _check = r;
+            _cur = info ?? _cur;
+            _password = "";
+        }
+        finally { _busy = false; _phase = ""; }
+    }
+
+    private RenderFragment InfoBlock(WebCertInfo i, bool current) => __builder =>
+    {
+        var warn = i.DaysLeft < 30;
+        <div class="small">
+            <div><b>Кому:</b> @i.Subject</div>
+            <div><b>Имена (SAN):</b> @(i.San.Count > 0 ? string.Join(", ", i.San) : "—")</div>
+            <div><b>Издатель:</b> @i.Issuer</div>
+            <div>
+                <b>Действует до:</b> @i.NotAfter
+                @if (warn) { <span style="color:var(--warn, #b36b00)"> — осталось @i.DaysLeft дн.</span> }
+                else { <span class="muted"> — осталось @i.DaysLeft дн.</span> }
+            </div>
+            <div><b>Отпечаток SHA-256:</b> <span class="mono">@i.Fingerprint</span></div>
+            @if (current && i.LocalCa) { <div class="muted">Локальный УЦ сервера.</div> }
+            @if (!current)
+            {
+                <div class="muted">Ключ @(i.KeyMatches ? "подходит" : "не подходит")@(i.HasChain ? "; есть цепочка" : "; цепочки нет").</div>
+            }
+        </div>
+    };
+}

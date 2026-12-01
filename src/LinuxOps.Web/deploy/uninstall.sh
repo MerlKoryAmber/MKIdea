@@ -29,9 +29,11 @@ fi
 
 systemctl disable --now "$UNIT" 2>/dev/null || true
 storage_remove_units
+cert_units_remove
 browser_remove_units
-rm -f "$UNIT_FILE"
+rm -f "$UNIT_FILE" "$GUACD_DROPIN" "$GUACD_SSL_CNF"
 systemctl daemon-reload
+systemctl try-restart guacd 2>/dev/null || true
 rm -f "$NGINX_CONF"
 systemctl reload nginx 2>/dev/null || true
 rm -f "$CLI" /usr/local/bin/linuxops-web

@@ -1,0 +1,11 @@
+# LinuxOps Web — помощник сертификата HTTPS (root): проверка и установка PFX/PEM из запроса службы.
+# Запускается по запросу службы (linuxops-web-cert.path); lib/cert.sh.
+[Unit]
+Description=LinuxOps Web: TLS certificate helper
+# check/apply из веба могут идти подряд — без лимита стартов (иначе start-limit-hit)
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/linuxops-web cert apply-request
+TimeoutStartSec=2min

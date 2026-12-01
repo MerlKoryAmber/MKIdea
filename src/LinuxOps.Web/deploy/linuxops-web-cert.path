@@ -1,0 +1,11 @@
+# LinuxOps Web — сертификат веб-интерфейса из ⚙: служба кладёт запрос, этот юнит запускает помощника (root).
+# Ставится deploy/install.sh и update.sh (cert_units_ensure в lib/cert.sh).
+[Unit]
+Description=LinuxOps Web: TLS certificate requests
+
+[Path]
+PathExists=/var/lib/linuxops-web/cert/request
+Unit=linuxops-web-cert.service
+
+[Install]
+WantedBy=paths.target

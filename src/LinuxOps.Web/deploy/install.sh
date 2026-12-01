@@ -57,6 +57,8 @@ fi
 if ((GUACD)) && rpm -q guacd >/dev/null 2>&1 && ! rpm -q openh264 >/dev/null 2>&1; then
   openh264_ensure "$SRC" || warn "OpenH264 not installed — RDP will not connect"
 fi
+# Терминал на старые sshd (ключ RSA только как ssh-rsa) — см. guacd_sha1_ensure
+if ((GUACD)); then guacd_sha1_ensure; fi
 # --- пользователь и каталоги ---
 id "$SVC_USER" >/dev/null 2>&1 || useradd -r -s /sbin/nologin -d "$DATA_DIR" "$SVC_USER"
 install -d -m 755 "$APP_DIR" "$RELEASES_DIR"

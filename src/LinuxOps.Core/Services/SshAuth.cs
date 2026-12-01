@@ -38,9 +38,9 @@ public static class SshAuth
         if (!string.IsNullOrWhiteSpace(host.PrivateKeyText))
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(host.PrivateKeyText.Replace("\r\n", "\n"));
-            return new PrivateKeyAuthenticationMethod(host.Username,
+            return new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
                 KeyPassphrases.Load(host, $"ключ хоста {host.Title}", "mem:" + host.Username + "@" + host.Host,
-                    pass => pass is null ? new PrivateKeyFile(new MemoryStream(bytes)) : new PrivateKeyFile(new MemoryStream(bytes), pass)));
+                    pass => pass is null ? new PrivateKeyFile(new MemoryStream(bytes)) : new PrivateKeyFile(new MemoryStream(bytes), pass))));
         }
 
         var keyPath = Environment.ExpandEnvironmentVariables(host.PrivateKeyPath ?? string.Empty);
@@ -50,8 +50,8 @@ public static class SshAuth
             throw new InvalidOperationException($"Хост {host.Display}: ключ не найден: {keyPath}");
 
         var path = Path.GetFullPath(keyPath);
-        return new PrivateKeyAuthenticationMethod(host.Username,
-            KeyPassphrases.Load(host, path, path, pass => pass is null ? new PrivateKeyFile(path) : new PrivateKeyFile(path, pass)));
+        return new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
+            KeyPassphrases.Load(host, path, path, pass => pass is null ? new PrivateKeyFile(path) : new PrivateKeyFile(path, pass))));
     }
 
     /// <summary>Тело открытого ключа из того закрытого, которым входим. Пароль ключа спрашивается один раз и кэшируется. Парольный вход — null.</summary>

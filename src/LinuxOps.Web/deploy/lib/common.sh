@@ -390,6 +390,28 @@ REPO
   systemctl restart guacd 2>/dev/null || true
 }
 
+# Старые sshd принимают ключ RSA только как ssh-rsa (подпись SHA-1), а политика EL9/EL10 запрещает OpenSSL такие подписи —
+# терминал guacd (libssh2) не входит: «Invalid signature for supplied public key». Разрешаем только процессу guacd
+# (свой OPENSSL_CONF поверх системного); система и сам сервис не меняются (сервис подписывает ssh-rsa сам, Core SshRsaSha1).
+GUACD_SSL_CNF=/etc/pki/tls/linuxops-guacd.cnf
+GUACD_DROPIN=/etc/systemd/system/guacd.service.d/linuxops-sha1.conf
+guacd_sha1_ensure() {
+  rpm -q guacd >/dev/null 2>&1 || return 0
+  [[ -f /etc/pki/tls/openssl.cnf ]] || return 0
+  local cnf dropin changed=0
+  cnf=$'# LinuxOps Web: guacd подписывает ssh-rsa (SHA-1) для старых sshd. Только для guacd.\n.include /etc/pki/tls/openssl.cnf\n[evp_properties]\nrh-allow-sha1-signatures = yes'
+  dropin=$'[Service]\nEnvironment=OPENSSL_CONF='"$GUACD_SSL_CNF"
+  [[ "$(cat "$GUACD_SSL_CNF" 2>/dev/null)" == "$cnf" ]] || { printf '%s\n' "$cnf" >"$GUACD_SSL_CNF"; chmod 644 "$GUACD_SSL_CNF"; changed=1; }
+  install -d -m 755 "${GUACD_DROPIN%/*}"
+  [[ "$(cat "$GUACD_DROPIN" 2>/dev/null)" == "$dropin" ]] || { printf '%s\n' "$dropin" >"$GUACD_DROPIN"; chmod 644 "$GUACD_DROPIN"; changed=1; }
+  if ((changed)); then
+    systemctl daemon-reload
+    # открытые сеансы guacd рвутся — перезапуск только при изменении
+    systemctl try-restart guacd 2>/dev/null || true
+    log "guacd: ssh-rsa (SHA-1) for old sshd allowed"
+  fi
+}
+
 # Записи сеансов: пишет guacd, сервис читает через группу (setgid — новые файлы с группой сервиса)
 # и удаляет по сроку и объёму (запись в каталог группе — 2770; сами файлы guacd — 0640, сервис их не меняет).
 recordings_dir_ensure() {
@@ -493,6 +515,7 @@ activate_release() {
   recordings_dir_ensure
   etc_dir_ensure
   storage_ensure "$dir"
+  cert_units_ensure "$dir"
   browser_ensure "$dir"
   # SELinux: релиз распакован во временный каталог и унёс метку user_tmp_t — служба шла бы в init_t.
   # По штатным меткам (usr_t, var_lib_t, etc_t) — в unconfined_service_t, как любая служба из /opt.
@@ -628,3 +651,5 @@ browser_image_build() {
 
 # shellcheck source=storage.sh
 source "$(dirname "${BASH_SOURCE[0]}")/storage.sh"
+# shellcheck source=cert.sh
+source "$(dirname "${BASH_SOURCE[0]}")/cert.sh"
