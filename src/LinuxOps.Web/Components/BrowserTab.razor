@@ -230,7 +230,9 @@
         t.State = "отключено";
     }
 
-    private async Task CloseTab(Sess t) => await CloseTab(t, ask: true);
+    // Вкладка браузера закрывается сразу, без вопроса (владелец 01.12.2026: страницу легко открыть снова).
+    // «Закрыть остальные» по-прежнему спрашивает — там сразу несколько сеансов.
+    private async Task CloseTab(Sess t) => await CloseTab(t, ask: false);
 
     private async Task CloseTab(Sess t, bool ask)
     {

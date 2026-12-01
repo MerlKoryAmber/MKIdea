@@ -51,18 +51,30 @@ _free_port() {
   return 1
 }
 
-# Корневые сертификаты, которым доверяет сервер (добавленные админом: anchors RHEL/Alma и Debian), — JSON-массив base64 DER
-# для политики Chromium CACertificates. Публичные центры у Chromium свои, их не передаём.
-# В файле может быть несколько PEM; DER — по одному. Не сертификаты пропускаются.
+# Корневые сертификаты, которым доверяет сервер, — JSON-массив base64 DER для политики Chromium CACertificates.
+# Главный источник — собранный системой список доверенных для TLS (как бы ни добавили: файл в anchors, `trust anchor`
+# (.p11-kit в /etc/pki/ca-trust/source), BEGIN TRUSTED CERTIFICATE; отозванные из blocklist туда не попадают):
+# RHEL/Alma — tls-ca-bundle.pem (update-ca-trust), Debian — ca-certificates.crt, SUSE — ca-bundle.pem.
+# Нет списка — папки anchors (в файле может быть несколько PEM; DER — по одному; прочее пропускается).
+# 0.7.29 читал только anchors — корень, добавленный `trust anchor`, браузер не видел (замечание владельца 01.12.2026).
+HOST_CA_BUNDLES=${LINUXOPS_BROWSER_CA_BUNDLES:-"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem /etc/ssl/certs/ca-certificates.crt /var/lib/ca-certificates/ca-bundle.pem"}
 HOST_CA_DIRS=${LINUXOPS_BROWSER_CA_DIRS:-"/etc/pki/ca-trust/source/anchors /usr/share/pki/ca-trust-source/anchors /usr/local/share/ca-certificates"}
+_pem_bodies() { # FILE… — тело каждого PEM-блока сертификата одной строкой (это и есть base64 DER)
+  awk '/-----BEGIN CERTIFICATE-----/{c="";on=1;next} /-----END CERTIFICATE-----/{if(on&&c!="")print c;on=0;next} on{gsub(/[\r \t]/,"");c=c $0}' "$@"
+}
 _host_cas() {
-  local d f
+  local d f b
+  for b in $HOST_CA_BUNDLES; do
+    if [[ -s "$b" ]] && grep -q -- '-----BEGIN CERTIFICATE-----' "$b" 2>/dev/null; then
+      _pem_bodies "$b" | { grep -E '^[A-Za-z0-9+/]{100,}={0,2}$' || true; } | sort -u | jq -R . | jq -s .
+      return
+    fi
+  done
   for d in $HOST_CA_DIRS; do
     [[ -d "$d" ]] || continue
     while IFS= read -r -d '' f; do
       if grep -q -- '-----BEGIN CERTIFICATE-----' "$f" 2>/dev/null; then
-        # тело PEM — это и есть base64 DER: склеить строки каждого блока
-        awk '/-----BEGIN CERTIFICATE-----/{c="";on=1;next} /-----END CERTIFICATE-----/{if(on&&c!="")print c;on=0;next} on{gsub(/[\r \t]/,"");c=c $0}' "$f"
+        _pem_bodies "$f"
       else
         openssl x509 -inform DER -in "$f" -outform DER 2>/dev/null | base64 -w0 && echo
       fi
@@ -71,14 +83,17 @@ _host_cas() {
 }
 
 _write_policies() { # DIR PAC_BASE64
-  local dir="$1" pac="$2" cas
+  local dir="$1" pac="$2" casf
   install -d -m 755 "$dir"
-  cas=$(_host_cas 2>/dev/null) || cas='[]'
-  [[ -n "$cas" ]] || cas='[]'
+  # список корней — через файл вне папки политик (Chromium читает в ней каждый .json): 100+ сертификатов
+  # аргументом jq не влезают в предел длины командной строки («Argument list too long», 0.7.30 до выпуска)
+  casf=$(mktemp)
+  _host_cas 2>/dev/null >"$casf" || true
+  jq -e 'type == "array"' "$casf" >/dev/null 2>&1 || echo '[]' >"$casf"
   # Адреса — PAC-скриптом (из белого списка напрямую, остальное — на мёртвый прокси): URLBlocklist «*» не годится,
   # Chromium с ним зависает. file:// — запрещён; настройки, история, загрузки, DevTools, инкогнито — выключены
-  jq -n --arg pac "data:application/x-ns-proxy-autoconfig;base64,$pac" --argjson cas "$cas" '{
-    "CACertificates": $cas,
+  jq -n --arg pac "data:application/x-ns-proxy-autoconfig;base64,$pac" --slurpfile cas "$casf" '{
+    "CACertificates": $cas[0],
     "ProxySettings": {"ProxyMode": "pac_script", "ProxyPacUrl": $pac},
     "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "devtools://*", "view-source:*", "filesystem:*"],
     "DeveloperToolsAvailability": 2,
@@ -96,6 +111,7 @@ _write_policies() { # DIR PAC_BASE64
     "AutofillCreditCardEnabled": false,
     "CommandLineFlagSecurityWarningsEnabled": false
   }' >"$dir/linuxops.json"
+  rm -f "$casf"
   chmod 644 "$dir/linuxops.json"
 }
 
@@ -146,7 +162,7 @@ do_start() {
       --security-opt no-new-privileges \
       --user 1000:1000 \
       -p "127.0.0.1:${port}:5900" \
-      -v "$policies:/etc/chromium/policies/managed:ro" \
+      -v "$policies:/etc/chromium/policies/managed:ro,Z" \
       -e "LINUXOPS_URL=$url" \
       -e "LINUXOPS_WIDTH=$width" \
       -e "LINUXOPS_HEIGHT=$height" \
