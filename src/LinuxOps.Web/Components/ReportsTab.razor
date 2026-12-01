@@ -80,11 +80,12 @@
     private bool _hosts, _runs, _sessions, _busy;
 
     private bool CanHosts => S.Can(Perm.FleetView);
-    private bool CanRuns => S.Can(Perm.HostsView);
+    private bool CanRuns => S.Can(Perm.Reports);
     private bool CanSessions => S.Can(Perm.AuditView);
 
     private List<(string Id, string Path)> FolderOptions =>
-        S.Folders.Select(f => (f.Id, S.FolderPath(f.Id)))
+        S.Folders.Where(f => S.CanOnFolder(Perm.Reports, f.Id))
+            .Select(f => (f.Id, S.FolderPath(f.Id)))
             .OrderBy(x => x.Item2, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     protected override void OnInitialized()

@@ -6,10 +6,13 @@ namespace LinuxOps.Web.Services.Auth;
 /// </summary>
 public static class Perm
 {
-    public const string HostsView = "hosts.view";     // видеть хосты, детали, историю
+    public const string HostsView = "hosts.view";     // видеть хосты и детали
     public const string FleetView = "fleet.view";     // вкладка «Уязвимости»: версии ПО и CVE по своим хостам
     public const string RunCheck = "run.check";       // опрос и Dry-run (только чтение на хостах)
     public const string RunApply = "run.apply";       // «Применить», «Обновить отмеченное», «Добавить пользователя»
+    public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
+    public const string History = "history.view";     // вкладка History: запуски по своим хостам
+    public const string Reports = "reports.view";     // вкладка Reports: сводки по своим хостам
     public const string HostsEdit = "hosts.edit";     // Inventory: хосты, папки, секреты
     public const string Terminal = "ssh.terminal";    // терминал SSH под учёткой хоста (обычно — полный доступ к хосту)
     public const string Rdp = "rdp";                  // RDP: пускает к машине, вход — своей доменной учёткой
@@ -22,14 +25,17 @@ public static class Perm
     public const string Vcenter = "vcenter";          // vCenter и PowerShell — только встроенная «Админ»
     public const string SessionsWatch = "sessions.watch"; // смотреть чужой идущий сеанс вживую (только просмотр)
     public const string SessionsClose = "sessions.close"; // закрыть чужой идущий сеанс
-    public const string Browser = "browser";              // браузер: веб-страницы из белого списка (только назначение на «всё»)
+    public const string Browser = "browser";              // браузер: веб-страницы из белого списка; к хостам не привязан — действует из любого назначения
 
     public static readonly (string Id, string Text)[] All =
     {
-        (HostsView, "Видеть хосты, результаты и историю"),
+        (HostsView, "Видеть хосты и детали"),
         (FleetView, "Vulnerabilities: версии ПО и CVE по своим хостам"),
         (RunCheck, "Опрос и Dry-run (только чтение на хостах)"),
         (RunApply, "Применять: изменения на хостах, обновления, пользователи"),
+        (Actions, "Вкладка Actions: каталог, план, запуск"),
+        (History, "Вкладка History: запуски по своим хостам"),
+        (Reports, "Вкладка Reports: сводки по своим хостам"),
         (HostsEdit, "Inventory: хосты, папки, пароли и ключи (только встроенная «Админ»)"),
         (Terminal, "Терминал SSH (под учёткой хоста — обычно полный доступ)"),
         (Rdp, "RDP (вход своей доменной учёткой)"),
@@ -41,12 +47,12 @@ public static class Perm
         (Settings, "Настройки: вход, роли, назначения (только назначение на «всё»)"),
         (SessionsWatch, "Сеансы: смотреть идущие вживую (только назначение на «всё»)"),
         (SessionsClose, "Сеансы: закрывать идущие (только назначение на «всё»)"),
-        (Browser, "Браузер: веб-страницы из белого списка (только назначение на «всё»)"),
+        (Browser, "Браузер: веб-страницы из белого списка (к хостам не привязан, действует из любого назначения)"),
         (Vcenter, "vCenter и PowerShell (только встроенная «Админ»)")
     };
 
     /// <summary>Действуют только из назначения на «всё»: у них нет объекта.</summary>
-    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Browser };
+    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose };
 
     /// <summary>В своих ролях не выдаются.</summary>
     /// Inventory — только админы (владелец, 22.11.2026): остальным вкладка не показывается.
@@ -54,7 +60,8 @@ public static class Perm
 
     public static string Short(string id) => id switch
     {
-        HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить", HostsEdit => "Inventory",
+        HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить",
+        Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
         FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",
@@ -75,8 +82,8 @@ public sealed class Role
     {
         new() { Id = "admin", Name = "Админ", Builtin = true, Perms = Perm.All.Select(p => p.Id).ToList() },
         new() { Id = "operator", Name = "Оператор", Builtin = true,
-                Perms = { Perm.HostsView, Perm.FleetView, Perm.RunCheck, Perm.RunApply, Perm.Terminal, Perm.Rdp, Perm.FilesRead, Perm.FilesWrite } },
-        new() { Id = "auditor", Name = "Аудитор", Builtin = true, Perms = { Perm.HostsView, Perm.FleetView, Perm.RunCheck, Perm.FilesRead, Perm.AuditView } },
+                Perms = { Perm.HostsView, Perm.FleetView, Perm.RunCheck, Perm.RunApply, Perm.Actions, Perm.History, Perm.Reports, Perm.Terminal, Perm.Rdp, Perm.FilesRead, Perm.FilesWrite } },
+        new() { Id = "auditor", Name = "Аудитор", Builtin = true, Perms = { Perm.HostsView, Perm.FleetView, Perm.RunCheck, Perm.Actions, Perm.History, Perm.Reports, Perm.FilesRead, Perm.AuditView } },
         new() { Id = "viewer", Name = "Просмотр", Builtin = true, Perms = { Perm.HostsView } }
     };
 }

@@ -453,6 +453,9 @@ public static partial class CveCheck
                         if (Str(d, "lang") == "en") { title = Trim(Str(d, "value")); break; }
                 // CVE чужого продукта, где наш только «среда» (Odoo «на Python») — не наша
                 if (!VulnerableFor(c, cpe)) continue;
+                // ответу поиска NVD не верим на слово: версия должна попасть в диапазон уязвимых из самой записи
+                // (замечание владельца 01.12.2026: nginx 1.30.8 — 5 CVE, исправленных в 1.30.7; диапазоны «<1.30.7» и «1.31.0–<1.31.9»)
+                if (!VersionInRange(c, cpe, plainVersion)) continue;
                 var fixIn = NvdFixedIn(c, product, plainVersion);
                 open.Add((id, score, net, title, fixIn.Length > 0 ? $"исправлено в {fixIn}" : "исправления нет", default));
             }
@@ -498,6 +501,45 @@ public static partial class CveCheck
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Версия попадает хотя бы в один уязвимый cpeMatch нашего продукта: точная версия в criteria
+    /// или «*» с границами versionStart/End(Including|Excluding). Записи без разбора (нет configurations) — как раньше, уязвима.
+    /// </summary>
+    internal static bool VersionInRange(JsonElement c, string vendorProduct, string version)
+    {
+        if (!Prop(c, "configurations", out var cfgs)) return true;
+        var any = false;
+        foreach (var cfg in Arr(cfgs))
+        {
+            if (!Prop(cfg, "nodes", out var nodes)) continue;
+            foreach (var n in Arr(nodes))
+            {
+                if (!Prop(n, "cpeMatch", out var ms)) continue;
+                foreach (var m in Arr(ms))
+                {
+                    if (!(Prop(m, "vulnerable", out var vu) && vu.ValueKind == JsonValueKind.True)) continue;
+                    var criteria = Str(m, "criteria");
+                    if (!criteria.Contains($":{vendorProduct}:", StringComparison.Ordinal)) continue;
+                    any = true;
+                    var parts = criteria.Split(':');
+                    var exact = parts.Length > 5 ? parts[5] : "*";
+                    if (exact is not ("*" or "-"))
+                    {
+                        if (Rpm.VerCmp(version, exact) == 0) return true;
+                        continue;
+                    }
+                    if (Str(m, "versionStartIncluding") is { Length: > 0 } si && Rpm.VerCmp(version, si) < 0) continue;
+                    if (Str(m, "versionStartExcluding") is { Length: > 0 } se && Rpm.VerCmp(version, se) <= 0) continue;
+                    if (Str(m, "versionEndExcluding") is { Length: > 0 } ee && Rpm.VerCmp(version, ee) >= 0) continue;
+                    if (Str(m, "versionEndIncluding") is { Length: > 0 } ei && Rpm.VerCmp(version, ei) > 0) continue;
+                    return true;
+                }
+            }
+        }
+        // нашего продукта в разборе нет — решает VulnerableFor; здесь не отсекаем
+        return !any;
     }
 
     /// <summary>Наименьшая «versionEndExcluding» из диапазонов, куда попадает наша версия, — где разработчик исправил.</summary>

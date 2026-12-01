@@ -61,6 +61,8 @@ else
         foreach (var f in S.Folders.Where(f => f.ParentId == parent).OrderBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase))
         {
             var hosts = HostsIn(f.Id).ToList();
+            // при фильтре (Actions / Files) пустые ветки не рисуем — иначе папки без права засоряют дерево
+            if (Filter is not null && hosts.Count == 0) continue;
             // галка папки — только Linux: Windows в дереве виден, в план каталога не входит
             var linux = hosts.Where(h => !h.IsWindows).ToList();
             var all = linux.Count > 0 && linux.All(h => h.Config.IsSelected);

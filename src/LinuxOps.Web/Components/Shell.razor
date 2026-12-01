@@ -40,9 +40,9 @@
         @switch (S.Tab)
         {
             case "inventory" when S.Can(Perm.HostsEdit): <InventoryTab S="S" />; break;
-            case "actions": <ActionsTab S="S" />; break;
-            case "fleet": <FleetTab S="S" />; break;
-            case "reports": <ReportsTab S="S" />; break;
+            case "actions" when S.Can(Perm.Actions): <ActionsTab S="S" />; break;
+            case "fleet" when S.Can(Perm.FleetView): <FleetTab S="S" />; break;
+            case "reports" when S.Can(Perm.Reports): <ReportsTab S="S" />; break;
             case "settings": <SettingsTab S="S" />; break;
         }
         @* Сеансы (терминалы, RDP, PowerShell, Files с открытой правкой, просмотр и проигрывание в History) живут при смене вкладки: однажды открытая
@@ -100,13 +100,15 @@
     private IEnumerable<(string Key, string Text)> VisibleTabs =>
         Tabs.Where(t => t.Key switch
         {
-            // Reports — сводки: достаточно любого из прав разделов (даже без HostsView, напр. только аудит)
-            "reports" => S.Can(Perm.FleetView) || S.Can(Perm.HostsView) || S.Can(Perm.AuditView),
+            "actions" => S.Can(Perm.Actions),
+            "history" => S.Can(Perm.History),
+            "reports" => S.Can(Perm.Reports),
+            // браузер к хостам не привязан: вкладка есть и без «Видеть хосты»
+            "browser" => S.Can(Perm.Browser),
             _ => S.Can(Perm.HostsView) && t.Key switch
             {
                 "ssh" => S.Can(Perm.FilesRead),
                 "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp) || S.Can(Perm.RdpPoolAdmin) || S.Can(Perm.RdpPoolUser),
-                "browser" => S.Can(Perm.Browser),
                 "powershell" => S.Can(Perm.Vcenter),
                 "fleet" => S.Can(Perm.FleetView),
                 "inventory" => S.Can(Perm.HostsEdit),
@@ -126,7 +128,7 @@
         if (user is null) { Nav.NavigateTo("/login", forceLoad: true); return; }
         S.SetUser(user, ClientIp);
         _canChangePw = Login.CanChangeOwnPassword(user);
-        if (!S.Can(Perm.HostsView)) S.Tab = "settings";
+        S.Tab = DefaultTab();
         S.Dispatch = a => InvokeAsync(a);
         S.Changed += Redraw;
         S.Dialogs.Changed += Redraw;
@@ -143,6 +145,8 @@
     /// После перезагрузки — вернуть, если она ещё доступна по правам.
     /// </summary>
     private string? _savedTab;
+    /// <summary>Своя для каждого, кто входил в этом окне: после выхода и входа другим не открывается чужая вкладка.</summary>
+    private string TabKey => "lo.tab:" + S.Who;
 
     // смена своего пароля: локальный админ и локальные пользователи с привязанным TOTP
     private bool _canChangePw, _pwOpen;
@@ -152,14 +156,14 @@
         {
             if (first)
             {
-                var t = await JS.InvokeAsync<string?>("sessionStorage.getItem", "lo.tab");
+                var t = await JS.InvokeAsync<string?>("sessionStorage.getItem", TabKey);
                 _savedTab = t;
                 if (t is not null && t != S.Tab && (t == "settings" || VisibleTabs.Any(v => v.Key == t))) { Go(t); StateHasChanged(); return; }
             }
             if (S.Tab != _savedTab)
             {
                 _savedTab = S.Tab;
-                await JS.InvokeVoidAsync("sessionStorage.setItem", "lo.tab", S.Tab);
+                await JS.InvokeVoidAsync("sessionStorage.setItem", TabKey, S.Tab);
             }
         }
         catch (JSException) { }
@@ -179,8 +183,23 @@
         if (KeepAlive.Contains(S.Tab) && !_kept.Contains(S.Tab) && VisibleTabs.Any(v => v.Key == S.Tab)) _kept.Add(S.Tab);
     }
 
+    /// <summary>
+    /// После входа: Actions → Connections → первая доступная по порядку вкладок → ⚙.
+    /// Сохранённая вкладка (sessionStorage) подставляется позже, только если ещё доступна.
+    /// </summary>
+    private string DefaultTab()
+    {
+        var tabs = VisibleTabs.Select(t => t.Key).ToHashSet(StringComparer.Ordinal);
+        if (tabs.Contains("actions")) return "actions";
+        if (tabs.Contains("terminal")) return "terminal";
+        foreach (var (key, _) in Tabs)
+            if (tabs.Contains(key)) return key;
+        return "settings";
+    }
+
     private void Go(string tab)
     {
+        if (tab != "settings" && !VisibleTabs.Any(v => v.Key == tab)) return;
         if (tab != S.Tab) S.Dialogs.CancelTabForms();
         S.Tab = tab;
         Keep();

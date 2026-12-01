@@ -15,7 +15,7 @@
                     {
                         Mode.Audit => "Кто и что делал в сервисе.",
                         Mode.Sessions => "Терминалы, RDP и браузер: идущие и записи.",
-                        _ => S.User.Limited ? "Последние запуски по вашим хостам." : "Последние запуски по хостам."
+                        _ => "Последние запуски по хостам с правом History."
                     })</div>
                 </div>
                 <button class="btn sm @(_mode == Mode.History ? "primary" : "")" style="min-width:80px;margin-right:6px" @onclick="() => Switch(Mode.History)">History</button>
@@ -262,10 +262,11 @@
                 break;
             default:
                 _rows = Store.LoadHistory();
-                // роль ограничена папками или хостами — только история своих хостов
-                if (S.User.Limited)
+                // право History на папку/хост: строки по одному хосту — показываем только свои
+                // (запуск по нескольким хостам пишется отдельными строками; чужие просто не видны)
                 {
-                    var mine = S.Hosts.Select(h => h.Config.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var mine = S.Hosts.Where(h => S.CanOn(Perm.History, h))
+                        .Select(h => h.Config.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
                     _rows = _rows.Where(r => mine.Contains(r.Entry.Host.Split(" · ")[0].Trim())).ToList();
                 }
                 _sel = null;

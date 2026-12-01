@@ -157,7 +157,8 @@ public sealed class VersionReport
                 : failed.Count == 0 ? "CVE: срочного нет"
                 : Items.Any(i => i.CveLevel == "ok") ? "CVE: среди проверенных срочного нет" : "CVE: не проверены";
             if (failed.Count > 0) text += " · не проверены (база не ответила): " + string.Join(", ", failed);
-            else if (CveErrors.Length > 0 || CveStale is not null) text += " (не все базы ответили)";
+            else if (CveStale is { } st) text += $" (база не ответила — часть данных из кэша от {st:dd.MM HH:mm})";
+            else if (CveErrors.Length > 0) text += " (не все базы ответили)";
             return text;
         }
     }

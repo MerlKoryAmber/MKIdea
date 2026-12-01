@@ -82,20 +82,20 @@ public static class FleetReport
         IReadOnlyList<(HistoryEntry Entry, string Who)> history,
         IReadOnlyList<SessionRow> sessions)
     {
-        // права разделов — на сервере, не только в разметке
+        // права разделов — на сервере, не только в разметке; охват хостов — право Reports
         req = new Request
         {
             Who = req.Who, At = req.At, FolderId = req.FolderId, ScopeLabel = req.ScopeLabel, Days = req.Days,
-            Hosts = req.Hosts && can(Perm.FleetView),
-            Runs = req.Runs && can(Perm.HostsView),
-            Sessions = req.Sessions && can(Perm.AuditView)
+            Hosts = req.Hosts && can(Perm.FleetView) && can(Perm.Reports),
+            Runs = req.Runs && can(Perm.Reports),
+            Sessions = req.Sessions && can(Perm.AuditView) && can(Perm.Reports)
         };
-        var inScopeAll = allHosts.Where(h => InScope(h, req.FolderId, folders)).ToList();
+        var inScopeAll = allHosts.Where(h => InScope(h, req.FolderId, folders) && canOn(Perm.Reports, h)).ToList();
         var inScope = inScopeAll.Where(h => !h.IsWindows).ToList();
-        // сеансы видны только с правом «аудит» (на всё): охват «всё» — все сеансы, папка — её хосты, и Linux, и Windows
+        // сеансы видны только с правом «аудит» (на всё): охват «всё» — все сеансы с Reports, папка — её хосты
         var sessTitles = inScopeAll.Select(h => h.Config.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var fleetHosts = inScope.Where(h => canOn(Perm.FleetView, h)).ToList();
-        var runHosts = inScope.Where(h => canOn(Perm.HostsView, h)).ToList();
+        var runHosts = inScope.ToList();
         var runTitles = runHosts.Select(h => h.Config.Title).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var byId = snaps.ToDictionary(s => s.HostId, StringComparer.Ordinal);
@@ -150,7 +150,8 @@ public static class FleetReport
             foreach (var s in sessions)
             {
                 if (!DateTime.TryParse(s.Start, out var start) || start < since) continue;
-                if (req.FolderId.Length > 0 && !sessTitles.Contains(s.Host)) continue;
+                // только хосты с правом Reports; PowerShell на сервере — без привязки к папке
+                if (s.Host != "PowerShell (сервер)" && !sessTitles.Contains(s.Host)) continue;
                 sessLines.Add(new SessionLine
                 {
                     Start = s.Start, End = s.End, Kind = Kind(s.Protocol, s.Host),

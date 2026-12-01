@@ -336,7 +336,13 @@ else
                 <tr>
                     <td title="@a.KindText">@a.Icon @a.Who</td>
                     <td>@(_roles.FirstOrDefault(r => r.Id == a.RoleId)?.Name ?? "?")</td>
-                    <td>@ObjectText(a)</td>
+                    <td>
+                        @ObjectText(a)
+                        @if (GlobalLost(a.RoleId, a.Scope) is { Length: > 0 } lost)
+                        {
+                            <div class="small" style="color:var(--warn, #b36b00)" title="Эти права действуют только при назначении на «всё»">Здесь не действуют: @lost</div>
+                        }
+                    </td>
                     <td>@if (S.MayGrant(_roles.FirstOrDefault(r => r.Id == a.RoleId))) { <button class="btn-icon" title="Убрать назначение" @onclick="() => RemoveAssignment(a)">×</button> }</td>
                 </tr>
             }
@@ -363,6 +369,10 @@ else
                         @foreach (var h in _hosts.OrderBy(HostPath)) { <option value="host:@h.Id">🖥 @HostPath(h)</option> }
                     </select>
                 </div>
+                @if (!_aObject.StartsWith("all:", StringComparison.Ordinal) && GlobalLost(_aRole, Scope.Folder) is { Length: > 0 } lostNew)
+                {
+                    <div class="small" style="margin-top:6px;color:var(--warn, #b36b00)">На папку или хост не действуют: @lostNew. Для них — отдельное назначение на «всё» (например, роль только с этими правами).</div>
+                }
                 <div class="wrap" style="margin-top:8px"><button class="btn primary" @onclick="AddAssignment">Назначить</button></div>
             }
             @if (_assignMsg.Length > 0) { <div class="muted small" style="margin-top:6px">@_assignMsg</div> }
@@ -748,6 +758,15 @@ else
     }
 
     // ---------- назначения ----------
+
+    /// <summary>Глобальные права роли (Настройки, аудит, сеансы…), которые при назначении не на «всё» молча не действуют.</summary>
+    private string GlobalLost(string roleId, string scope)
+    {
+        if (scope == Scope.All) return "";
+        var role = _roles.FirstOrDefault(r => r.Id == roleId);
+        if (role is null) return "";
+        return string.Join(", ", role.Perms.Where(Perm.Global.Contains).Select(Perm.Short));
+    }
 
     private string ObjectText(Assignment a) => a.Scope switch
     {

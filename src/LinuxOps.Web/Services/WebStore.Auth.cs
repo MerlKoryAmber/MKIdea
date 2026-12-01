@@ -25,6 +25,7 @@ public sealed partial class WebStore
             }
             if (GetSetting("auth_model") != "2") MigrateRoles();
             if (GetSetting("perm_fleet") != "1") GrantFleetView();
+            if (GetSetting("perm_tabs_0728") != "1") GrantActionsHistoryReports();
             _authReady = true;
         }
     }
@@ -95,6 +96,46 @@ public sealed partial class WebStore
                 }
         PutSetting("perm_fleet", "1");
         if (n > 0) Console.WriteLine($"auth: fleet.view granted to {n} custom roles");
+    }
+
+    /// <summary>
+    /// 0.7.28: вкладки Actions / History / Reports — отдельные права. Свои роли с Dry-run или «Применить»
+    /// получают все три один раз (область — из назначения роли); дальше админ снимает сам. Встроенные — в коде.
+    /// </summary>
+    private void GrantActionsHistoryReports()
+    {
+        var add = new[] { Perm.Actions, Perm.History, Perm.Reports };
+        var raw = new List<(string Id, string Json)>();
+        using (var c = Open())
+        using (var cmd = c.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, json FROM roles";
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) raw.Add((r.GetString(0), r.GetString(1)));
+        }
+        var n = 0;
+        using (var c = Open())
+            foreach (var (id, json) in raw)
+                if (JsonSerializer.Deserialize<Role>(json, AuthJson) is { } role
+                    && (role.Perms.Contains(Perm.RunCheck) || role.Perms.Contains(Perm.RunApply)))
+                {
+                    var changed = false;
+                    // вставляем после RunApply / RunCheck, чтобы в списке прав шли рядом с запуском
+                    var at = role.Perms.Contains(Perm.RunApply) ? role.Perms.IndexOf(Perm.RunApply) + 1
+                        : role.Perms.Contains(Perm.RunCheck) ? role.Perms.IndexOf(Perm.RunCheck) + 1
+                        : role.Perms.Count;
+                    foreach (var p in add)
+                    {
+                        if (role.Perms.Contains(p)) continue;
+                        role.Perms.Insert(at++, p);
+                        changed = true;
+                    }
+                    if (!changed) continue;
+                    Exec(c, "UPDATE roles SET json=$j WHERE id=$id", ("$id", id), ("$j", JsonSerializer.Serialize(role)));
+                    n++;
+                }
+        PutSetting("perm_tabs_0728", "1");
+        if (n > 0) Console.WriteLine($"auth: actions/history/reports granted to {n} custom roles");
     }
 
     // ---------- назначения ----------

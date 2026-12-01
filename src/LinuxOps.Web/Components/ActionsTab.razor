@@ -13,7 +13,7 @@
             </div>
         </div>
         <div class="scroll tree-wrap">
-            <HostTree S="S" Checks="true" Changed="Changed" Empty="Ресурсов нет. Добавьте хосты Linux на вкладке Inventory." />
+            <HostTree S="S" Checks="true" Changed="Changed" Filter="h => S.CanOn(Perm.Actions, h)" Empty="Ресурсов нет. Добавьте хосты Linux на вкладке Inventory." />
         </div>
         <div class="surface-footer">
             <label class="check"><input type="checkbox" checked="@AllChecked" @onchange="e => SelectAll((bool)e.Value!)" /> Выбрать все / снять все</label>
@@ -190,7 +190,8 @@
         S.DeleteCustomAction(item.Definition);
     }
 
-    private bool AllChecked => S.LinuxHosts.Any() && S.LinuxHosts.All(h => h.Config.IsSelected);
+    private IEnumerable<StoredHost> ActionLinux => S.LinuxHosts.Where(h => S.CanOn(Perm.Actions, h));
+    private bool AllChecked => ActionLinux.Any() && ActionLinux.All(h => h.Config.IsSelected);
 
     private void Changed()
     {
@@ -200,10 +201,22 @@
 
     private void SelectAll(bool on)
     {
-        foreach (var h in S.LinuxHosts) h.Config.IsSelected = on;
+        foreach (var h in ActionLinux) h.Config.IsSelected = on;
         S.CheckedFolders.Clear();
-        if (on) foreach (var f in S.Folders) S.CheckedFolders.Add(f.Id);
+        if (on)
+            foreach (var f in S.Folders)
+            {
+                var under = ActionLinux.Where(h => Under(h.Config.FolderId, f.Id)).ToList();
+                if (under.Count > 0) S.CheckedFolders.Add(f.Id);
+            }
         Changed();
+    }
+
+    private bool Under(string folderId, string ancestor)
+    {
+        for (var p = folderId; !string.IsNullOrEmpty(p); p = S.Folders.FirstOrDefault(f => f.Id == p)?.ParentId ?? "")
+            if (p == ancestor) return true;
+        return false;
     }
 
     private void Toggle(ActionItemView a)

@@ -46,6 +46,8 @@ public sealed partial class WebStore
             CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, detail TEXT);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             """);
+        // роли/назначения и однократные переносы прав — при старте, не при первом входе
+        EnsureAuthSchema();
     }
 
     private SqliteConnection Open()

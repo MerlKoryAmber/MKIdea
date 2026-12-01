@@ -41,7 +41,7 @@ public sealed partial class WebSession
     }
 
     /// <summary>
-    /// Открыть браузер: право <see cref="Perm.Browser"/> (глобальное), адрес в белом списке, контейнер Chromium+VNC, пропуск guacd (vnc).
+    /// Открыть браузер: право <see cref="Perm.Browser"/> (из любого назначения, к хостам не привязано), адрес в белом списке, контейнер Chromium+VNC, пропуск guacd (vnc).
     /// null — отказ (причина в Notice). width/height — размер окна для Xvfb.
     /// </summary>
     public async Task<string?> OpenBrowser(string address, int width, int height, GuacTickets tickets, BrowserHost browsers, GuacLive live)

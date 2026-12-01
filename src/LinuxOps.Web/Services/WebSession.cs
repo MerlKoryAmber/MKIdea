@@ -54,9 +54,23 @@ public sealed partial class WebSession : IDisposable
     /// <summary>Хост, который надо открыть на вкладке после перехода (меню правой кнопки: «Открыть в SSH Files» и т. п.).</summary>
     public StoredHost? OpenHost { get; set; }
 
-    /// <summary>Перейти на вкладку и открыть там хост.</summary>
+    /// <summary>Перейти на вкладку и открыть там хост (вкладка без права — не переключаем).</summary>
     public void OpenOn(string tab, StoredHost h)
     {
+        var ok = tab switch
+        {
+            "actions" => Can(Auth.Perm.Actions),
+            "history" => Can(Auth.Perm.History),
+            "reports" => Can(Auth.Perm.Reports),
+            "fleet" => Can(Auth.Perm.FleetView),
+            "inventory" => Can(Auth.Perm.HostsEdit),
+            "ssh" => Can(Auth.Perm.FilesRead),
+            "terminal" => Can(Auth.Perm.Terminal) || Can(Auth.Perm.Rdp) || Can(Auth.Perm.RdpPoolAdmin) || Can(Auth.Perm.RdpPoolUser),
+            "browser" => Can(Auth.Perm.Browser),
+            "powershell" => Can(Auth.Perm.Vcenter),
+            _ => true
+        };
+        if (!ok) return;
         OpenHost = h;
         Tab = tab;
         Notify();
@@ -102,7 +116,8 @@ public sealed partial class WebSession : IDisposable
 
     /// <summary>Хосты Linux (Actions, опрос, терминал, файлы); Windows — только RDP.</summary>
     public IEnumerable<StoredHost> LinuxHosts => Hosts.Where(h => !h.IsWindows);
-    public IEnumerable<StoredHost> SelectedHosts => LinuxHosts.Where(h => h.Config.IsSelected);
+    /// <summary>Отмеченные в дереве Actions — только с правом Actions (чужие галки после смены прав не участвуют).</summary>
+    public IEnumerable<StoredHost> SelectedHosts => LinuxHosts.Where(h => h.Config.IsSelected && CanOn(Auth.Perm.Actions, h));
     public IEnumerable<ActionDefinition> PlannedActions => Actions.Where(a => a.IsSelected).Select(a => a.Definition);
 
     public string HostsSelectedText
@@ -185,6 +200,7 @@ public sealed partial class WebSession : IDisposable
 
     public async Task RunPlan(bool apply)
     {
+        if (!Allowed(Auth.Perm.Actions, apply ? "Применить" : "Dry-run")) return;
         if (!Allowed(apply ? Auth.Perm.RunApply : Auth.Perm.RunCheck, apply ? "Применить" : "Dry-run")) return;
         var hosts = SelectedHosts.ToList();
         var actions = PlannedActions.ToList();
@@ -461,9 +477,9 @@ public sealed partial class WebSession : IDisposable
 
     public async Task Probe()
     {
-        if (!Allowed(Auth.Perm.RunCheck, "Опросить")) return;
+        if (!Allowed(Auth.Perm.Actions, "Опросить") || !Allowed(Auth.Perm.RunCheck, "Опросить")) return;
         var targets = SelectedHosts.ToList();
-        if (targets.Count == 0) targets = LinuxHosts.ToList();
+        if (targets.Count == 0) targets = LinuxHosts.Where(h => CanOn(Auth.Perm.Actions, h)).ToList();
         targets = targets.Where(h => CanOn(Auth.Perm.RunCheck, h)).ToList();
         if (targets.Count == 0) return;
         WebPrompts.Channel.Value = Prompts;
