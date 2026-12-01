@@ -51,12 +51,34 @@ _free_port() {
   return 1
 }
 
+# Корневые сертификаты, которым доверяет сервер (добавленные админом: anchors RHEL/Alma и Debian), — JSON-массив base64 DER
+# для политики Chromium CACertificates. Публичные центры у Chromium свои, их не передаём.
+# В файле может быть несколько PEM; DER — по одному. Не сертификаты пропускаются.
+HOST_CA_DIRS=${LINUXOPS_BROWSER_CA_DIRS:-"/etc/pki/ca-trust/source/anchors /usr/share/pki/ca-trust-source/anchors /usr/local/share/ca-certificates"}
+_host_cas() {
+  local d f
+  for d in $HOST_CA_DIRS; do
+    [[ -d "$d" ]] || continue
+    while IFS= read -r -d '' f; do
+      if grep -q -- '-----BEGIN CERTIFICATE-----' "$f" 2>/dev/null; then
+        # тело PEM — это и есть base64 DER: склеить строки каждого блока
+        awk '/-----BEGIN CERTIFICATE-----/{c="";on=1;next} /-----END CERTIFICATE-----/{if(on&&c!="")print c;on=0;next} on{gsub(/[\r \t]/,"");c=c $0}' "$f"
+      else
+        openssl x509 -inform DER -in "$f" -outform DER 2>/dev/null | base64 -w0 && echo
+      fi
+    done < <(find -L "$d" -maxdepth 1 -type f -print0 2>/dev/null)
+  done | { grep -E '^[A-Za-z0-9+/]{100,}={0,2}$' || true; } | sort -u | jq -R . | jq -s .
+}
+
 _write_policies() { # DIR PAC_BASE64
-  local dir="$1" pac="$2"
+  local dir="$1" pac="$2" cas
   install -d -m 755 "$dir"
+  cas=$(_host_cas 2>/dev/null) || cas='[]'
+  [[ -n "$cas" ]] || cas='[]'
   # Адреса — PAC-скриптом (из белого списка напрямую, остальное — на мёртвый прокси): URLBlocklist «*» не годится,
   # Chromium с ним зависает. file:// — запрещён; настройки, история, загрузки, DevTools, инкогнито — выключены
-  jq -n --arg pac "data:application/x-ns-proxy-autoconfig;base64,$pac" '{
+  jq -n --arg pac "data:application/x-ns-proxy-autoconfig;base64,$pac" --argjson cas "$cas" '{
+    "CACertificates": $cas,
     "ProxySettings": {"ProxyMode": "pac_script", "ProxyPacUrl": $pac},
     "URLBlocklist": ["file://*", "chrome://*", "chrome-untrusted://*", "devtools://*", "view-source:*", "filesystem:*"],
     "DeveloperToolsAvailability": 2,
