@@ -95,6 +95,7 @@ cert_ensure
 install -m 644 "$DST/deploy/nginx-linuxops-web.conf" "$NGINX_CONF"
 # default_server — только у нашего сервера
 sed -i -E 's/listen(\s+)80 default_server;/listen\180;/; s/listen(\s+)\[::\]:80 default_server;/listen\1[::]:80;/' /etc/nginx/nginx.conf
+nginx_drop_ipv6
 if [[ "$(getenforce 2>/dev/null)" != Disabled ]]; then setsebool -P httpd_can_network_connect 1 2>/dev/null || true; fi
 nginx -t >/dev/null 2>&1 || { nginx -t; die "nginx config check failed"; }
 systemctl enable nginx >/dev/null 2>&1

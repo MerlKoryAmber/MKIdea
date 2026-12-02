@@ -143,6 +143,16 @@ EOF
   rm -rf "$tmp"
 }
 
+# Ядро без IPv6 (нет /proc/net/if_inet6): listen [::] даёт EAFNOSUPPORT и nginx -t падает.
+nginx_drop_ipv6() {
+  [[ -e /proc/net/if_inet6 ]] && return 0
+  local f
+  for f in /etc/nginx/nginx.conf "$NGINX_CONF"; do
+    [[ -f $f ]] || continue
+    sed -i -E '/^[[:space:]]*listen[[:space:]]+\[::\]/d' "$f"
+  done
+}
+
 # Поставить сертификат с проверкой; при ошибке nginx — вернуть старый.
 cert_put() {
   local crt="$1" key="$2"
