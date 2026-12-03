@@ -133,7 +133,8 @@ public static class DefaultsStore
 
     public static string Theme
     {
-        get => Load().Theme is { Length: > 0 } t ? t : "system";
+        // не выбрана — тёмная (владелец 03.12.2026: светлая «крайне уродливо»)
+        get => Load().Theme is { Length: > 0 } t ? t : "dark";
         set
         {
             var defaults = Load();
