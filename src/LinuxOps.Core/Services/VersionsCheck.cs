@@ -62,6 +62,8 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     public string PackageEpoch { get; init; } = "";
     public string SourcePackage { get; init; } = "";
     public string Vendor { get; init; } = "";
+    /// <summary>Пакет, за которым rpm/dpkg числит файл, хотя версия программы другая (файл заменён вручную).</summary>
+    public string ReplacedPackage { get; init; } = "";
 
     // ---------- сверка CVE (CveCheck) ----------
 
@@ -510,19 +512,28 @@ public static class VersionsCheck
                     r = new VersionReport { PackageManager = p[1] };
                     break;
                 case "V" when r is not null && p.Length >= 4 && p[3].Length > 0:
+                {
+                    var pkg = p.Length > 5 ? p[5] : "";
+                    var pkgVer = p.Length > 6 ? p[6] : "";
+                    // Файл пакета подменён (собрали и положили поверх): rpm числит nginx 1.30.8 за nginx-core 1.20.1 —
+                    // пакет программу не описывает. Сверять как собранное вручную (NVD по версии), не по базе дистрибутива
+                    // (владелец 03.12.2026: HMFW, nginx 1.30.8 — 6 CVE «есть в RHEL 1.20.1-32.el9_9.2»).
+                    var replaced = pkg.Length > 0 && !SameUpstream(p[3], pkgVer);
                     r.Items.Add(new VersionItem
                     {
                         Container = p[1],
                         Product = p[2],
                         Version = p[3],
                         Path = p.Length > 4 ? p[4] : "",
-                        Package = p.Length > 5 ? p[5] : "",
-                        PackageVersion = p.Length > 6 ? p[6] : "",
-                        PackageEpoch = p.Length > 7 ? p[7] : "",
-                        SourcePackage = p.Length > 8 ? p[8] : "",
-                        Vendor = p.Length > 9 ? p[9] : ""
+                        Package = replaced ? "" : pkg,
+                        PackageVersion = replaced ? "" : pkgVer,
+                        PackageEpoch = replaced ? "" : p.Length > 7 ? p[7] : "",
+                        SourcePackage = replaced ? "" : p.Length > 8 ? p[8] : "",
+                        Vendor = replaced ? "" : p.Length > 9 ? p[9] : "",
+                        ReplacedPackage = replaced ? $"{pkg} {pkgVer}".TrimEnd() : ""
                     });
                     break;
+                }
                 case "O" when r is not null && p.Length >= 3:
                     r.Os[p[1]] = p[2].Trim();
                     break;
@@ -618,7 +629,29 @@ public static class VersionsCheck
         i.Note = i.Container.Length > 0
             ? "в контейнере: обновляется пересборкой образа"
             : "не из пакета: обновляется вручную";
+        if (i.ReplacedPackage.Length > 0)
+            i.Note = $"файл {i.Path} числится за пакетом {i.ReplacedPackage}, но это другая версия — заменён вручную; " +
+                     "сверка — как у собранного вручную, обновлять не пакетом";
     }
+
+    /// <summary>
+    /// Версия программы та же, что у пакета (по числам до первого не-числа): 1.30.8 и 1.20.1-28.el9 — нет;
+    /// 1.8.0_514 и 1.8.0.514.b01, 9.9p1 и 9.9_p1-r2, 3.0.13 и 3.0.13-0ubuntu3 — да. Не разобрать — считаем той же.
+    /// </summary>
+    internal static bool SameUpstream(string binary, string package)
+    {
+        var a = LeadNums(binary);
+        var b = LeadNums(System.Text.RegularExpressions.Regex.Replace(package, @"^\d+:", ""));
+        if (a.Length == 0 || b.Length == 0) return true;
+        var n = Math.Min(a.Length, b.Length);
+        for (var k = 0; k < n; k++)
+            if (a[k].TrimStart('0') != b[k].TrimStart('0')) return false;
+        return true;
+    }
+
+    private static string[] LeadNums(string v) =>
+        System.Text.RegularExpressions.Regex.Match(v.Trim(), @"^\d+(?:\.\d+)*").Value
+            .Split('.', StringSplitOptions.RemoveEmptyEntries);
 
     public static string Format(string host, VersionReport r)
     {
