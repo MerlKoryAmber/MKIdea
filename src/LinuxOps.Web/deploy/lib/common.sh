@@ -422,6 +422,24 @@ guacd_sha1_ensure() {
   fi
 }
 
+# Терминал SSH рисует guacd на этом сервере шрифтом «monospace» (fontconfig). На минимальной установке моноширинного шрифта
+# нет — fontconfig отдаёт обычный, и широкие буквы (m, w, M, W) сжимаются и прыгают (владелец 08.12.2026, AlmaLinux).
+# Нет ни одного моноширинного — ставим первый доступный пакет.
+guacd_font_ensure() {
+  rpm -q guacd >/dev/null 2>&1 || return 0
+  command -v fc-list >/dev/null 2>&1 && [[ -n "$(fc-list :spacing=mono family 2>/dev/null)" ]] && return 0
+  local p
+  for p in google-noto-sans-mono-vf-fonts dejavu-sans-mono-fonts liberation-mono-fonts google-noto-sans-mono-fonts; do
+    if dnf -y -q install "$p" >/dev/null 2>&1; then
+      fc-cache -f >/dev/null 2>&1 || true
+      systemctl try-restart guacd 2>/dev/null || true
+      log "guacd: monospace font for SSH terminal installed ($p)"
+      return 0
+    fi
+  done
+  warn "no monospace font installed — SSH terminal letters may look squeezed (dnf install dejavu-sans-mono-fonts)"
+}
+
 # Записи сеансов: пишет guacd, сервис читает через группу (setgid — новые файлы с группой сервиса)
 # и удаляет по сроку и объёму (запись в каталог группе — 2770; сами файлы guacd — 0640, сервис их не меняет).
 recordings_dir_ensure() {
