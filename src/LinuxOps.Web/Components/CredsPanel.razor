@@ -18,8 +18,8 @@
                             <div class="creds-folder">📁 @g.Key</div>
                             @foreach (var h in g.OrderBy(h => h.Config.Title))
                             {
-                                var can = S.CanOn(Perm.HostsEdit, h);
-                                <label class="check creds-host @(can ? "" : "muted")" title="@(can ? h.Config.Display : "Нет права «Inventory» на этот хост")">
+                                var can = S.CanEditHost(h);
+                                <label class="check creds-host @(can ? "" : "muted")" title="@(can ? h.Config.Display : "Нет права «Inventory: хосты» на этот хост")">
                                     <input type="checkbox" checked="@_on.Contains(h.Id)" disabled="@(!can)" @onchange="e => Toggle(h, (bool)e.Value!)" />
                                     @h.Config.Title <span class="muted small">@(h.Config.Username.Length > 0 ? h.Config.Username + "@" : "")@h.Config.Host · @(h.HasKey ? "ключ" : h.HasPassword ? "пароль" : "нет секрета")</span>
                                 </label>
@@ -96,11 +96,11 @@
     {
         switch (Start)
         {
-            case StoredHost h when !h.IsWindows && S.CanOn(Perm.HostsEdit, h):
+            case StoredHost h when !h.IsWindows && S.CanEditHost(h):
                 _on.Add(h.Id);
                 break;
             case HostFolder f:
-                foreach (var h in Linux.Where(h => InFolder(h.Config.FolderId, f.Id) && S.CanOn(Perm.HostsEdit, h))) _on.Add(h.Id);
+                foreach (var h in Linux.Where(h => InFolder(h.Config.FolderId, f.Id) && S.CanEditHost(h))) _on.Add(h.Id);
                 break;
         }
     }
@@ -116,7 +116,7 @@
 
     private void Mark(bool on)
     {
-        foreach (var h in Visible.Where(h => S.CanOn(Perm.HostsEdit, h)))
+        foreach (var h in Visible.Where(h => S.CanEditHost(h)))
             if (on) _on.Add(h.Id); else _on.Remove(h.Id);
     }
 

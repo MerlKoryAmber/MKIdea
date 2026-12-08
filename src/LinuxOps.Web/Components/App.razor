@@ -25,6 +25,8 @@
                 try { localStorage.setItem('lo-theme', t); } catch (e) { }
             },
             copy: function (text) { return navigator.clipboard ? navigator.clipboard.writeText(text) : null; },
+            // список выбора у низа экрана — докрутить, чтобы был виден целиком
+            reveal: function (el) { if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); },
             // Кнопка с data-copy: скопировать и на 2 с показать «Скопировано».
             // Нет доступа к буферу (http, запрет браузера) — запасной способ через execCommand.
             copyBtn: function (b) {

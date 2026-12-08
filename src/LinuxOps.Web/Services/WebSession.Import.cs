@@ -156,7 +156,18 @@ public sealed partial class WebSession
     {
         var list = hosts.Where(h => !h.IsWindows && Hosts.Contains(h)).ToList();
         if (list.Count == 0) return "Не выбрано ни одного хоста Linux.";
-        if (!Allowed(Perm.HostsEdit, "хосты: учётка SSH") || !AllHostsAllowed(Perm.HostsEdit, list, "хосты: учётка SSH")) return "Нет права «Inventory» на часть хостов — ничего не изменено.";
+        if (!(Can(Perm.HostsEdit) || Can(Perm.InvHosts)))
+        {
+            Deny(Perm.InvHosts, "хосты: учётка SSH");
+            return "Нет права «Inventory: хосты».";
+        }
+        var deniedCreds = list.Where(h => !CanEditHost(h)).Select(h => h.Config.Title).ToList();
+        if (deniedCreds.Count > 0)
+        {
+            _audit.Write(Who, "отказ: нет права", $"хосты: учётка SSH (нужно {Perm.InvHosts}) на: {string.Join(", ", deniedCreds)}");
+            Warn($"Нет права «{PermText(Perm.InvHosts)}» на: {string.Join(", ", deniedCreds)}. Снимите эти хосты.");
+            return "Нет права «Inventory: хосты» на часть хостов — ничего не изменено.";
+        }
         // одной транзакцией: либо все хосты, либо ни один; копии окна меняются только после записи
         var items = list.Select(h =>
         {

@@ -25,7 +25,11 @@ public sealed partial class WebSession
 
         var list = hosts.Where(h => !h.IsWindows && Hosts.Contains(h)).ToList();
         if (list.Count == 0) return [new("", "Не выбрано ни одного хоста Linux.", false)];
-        if (!Allowed(Perm.HostsEdit, "ключ SSH")) return [new("", "Нет права «Inventory».", false)];
+        if (!(Can(Perm.HostsEdit) || Can(Perm.InvHosts)))
+        {
+            Deny(Perm.InvHosts, "ключ SSH");
+            return [new("", "Нет права «Inventory: хосты».", false)];
+        }
 
         SshKeyPair pair;
         var comment = SshKeyPlace.CommentPrefix + DateTime.UtcNow.AddHours(3).ToString("yyyy-MM-dd");
@@ -41,10 +45,10 @@ public sealed partial class WebSession
         var todo = new List<StoredHost>();
         foreach (var h in list)
         {
-            if (!CanOn(Perm.HostsEdit, h))
+            if (!CanEditHost(h))
             {
-                Deny(Perm.HostsEdit, $"ключ SSH: {h.Config.Title}");
-                lines.Add(new(h.Config.Title, "нет права «Inventory»", false));
+                Deny(Perm.InvHosts, $"ключ SSH: {h.Config.Title}");
+                lines.Add(new(h.Config.Title, "нет права «Inventory: хосты»", false));
             }
             else todo.Add(h);
         }

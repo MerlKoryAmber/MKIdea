@@ -31,6 +31,15 @@ public sealed class HostEdit
     public string? KeyName { get; init; }
 }
 
+/// <summary>Итог окна «Папка»: имя; для админа — ещё правила делегатов (null — не менять).</summary>
+public sealed class FolderEdit
+{
+    public required string Name { get; init; }
+    /// <summary>null — правила не трогать; иначе сохранить (пустые списки — снять).</summary>
+    public FolderPolicy? Policy { get; init; }
+    public bool PolicyEdited { get; init; }
+}
+
 /// <summary>Очередь окон одного браузера. Компонент DialogHost показывает верхнее.</summary>
 public sealed class UiDialogs
 {

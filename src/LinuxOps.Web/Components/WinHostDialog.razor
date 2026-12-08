@@ -14,6 +14,10 @@
         </div>
     </div>
     <div class="muted small" style="margin-top:10px">Вход по RDP — своей доменной учётной записью: её спросят при подключении и нигде не сохранят. Сеанс записывается.</div>
+    @if (_policy.Length > 0)
+    {
+        <div class="muted small" style="margin:6px 0">@_policy</div>
+    }
     <div class="row" style="gap:10px;margin-top:12px">
         <button class="btn" @onclick="Test" disabled="@_testing">Проверить порт</button>
         <span class="small @(_testOk ? "ok-text" : "muted")">@_testText</span>
@@ -32,13 +36,14 @@
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
     [Parameter, EditorRequired] public UiDialog D { get; set; } = null!;
 
-    private string _name = "", _host = "", _port = "3389", _error = "", _testText = "";
+    private string _name = "", _host = "", _port = "3389", _error = "", _testText = "", _policy = "";
     private bool _testing, _testOk;
 
     protected override void OnInitialized()
     {
         var c = D.Host!.Config;
         _name = c.Name; _host = c.Host; _port = (c.Port is <= 0 or 22 ? 3389 : c.Port).ToString();
+        _policy = S.PolicyHint(c.FolderId);
     }
 
     private bool TryRead(out HostConfig cfg)

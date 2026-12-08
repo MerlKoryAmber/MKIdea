@@ -314,7 +314,7 @@ else
                 <div class="section-title" style="margin-top:8px">Права @(_edit.Builtin ? "(встроенная роль не меняется — скопируйте её)" : "")</div>
                 @foreach (var (id, text) in Perm.All.Where(p => _edit.Builtin || !Perm.AdminOnly.Contains(p.Id)))
                 {
-                    <label class="check"><input type="checkbox" checked="@_edit.Perms.Contains(id)" disabled="@_edit.Builtin" @onchange="e => Toggle(_edit.Perms, id, e)" /> @text</label>
+                    <label class="check"><input type="checkbox" checked="@_edit.Perms.Contains(id)" disabled="@_edit.Builtin" @onchange="e => Toggle(_edit.Perms, id, e)" /> @text @(Perm.AdminOnlyGrant.Contains(id) ? " — выдаёт только админ" : "")</label>
                 }
                 @if (!_edit.Builtin)
                 {
@@ -338,6 +338,14 @@ else
                     <td>@(_roles.FirstOrDefault(r => r.Id == a.RoleId)?.Name ?? "?")</td>
                     <td>
                         @ObjectText(a)
+                        @if (a.Scope == Scope.Folder && _roles.FirstOrDefault(r => r.Id == a.RoleId) is { } ir && ir.Perms.Contains(Perm.InvHosts))
+                        {
+                            @* делегат Inventory: сразу видно, куда он может заводить хосты (правят в Inventory → папка → «Доступ и сеть…») *@
+                            var ps = S.PolicySource(a.ObjectId);
+                            <div class="small muted" title="Правила сети задаются в Inventory: правая кнопка на папке → «Доступ и сеть…»">
+                                @(ps is null ? "Сеть: правил нет — хосты не заводит" : "Сеть: " + ps.Value.Policy.HintText().Replace("Разрешено: ", "") + (ps.Value.From.Length > 0 ? $" (от «{ps.Value.From}»)" : ""))
+                            </div>
+                        }
                         @if (GlobalLost(a.RoleId, a.Scope) is { Length: > 0 } lost)
                         {
                             <div class="small" style="color:var(--warn, #b36b00)" title="Эти права действуют только при назначении на «всё»">Здесь не действуют: @lost</div>

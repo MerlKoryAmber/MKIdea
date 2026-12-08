@@ -63,7 +63,7 @@ public sealed partial class WebSession : IDisposable
             "history" => Can(Auth.Perm.History),
             "reports" => Can(Auth.Perm.Reports),
             "fleet" => Can(Auth.Perm.FleetView),
-            "inventory" => Can(Auth.Perm.HostsEdit),
+            "inventory" => CanInventoryTab,
             "ssh" => Can(Auth.Perm.FilesRead),
             "terminal" => Can(Auth.Perm.Terminal) || Can(Auth.Perm.Rdp) || Can(Auth.Perm.RdpPoolAdmin) || Can(Auth.Perm.RdpPoolUser),
             "browser" => Can(Auth.Perm.Browser),
@@ -693,12 +693,65 @@ public sealed partial class WebSession : IDisposable
 
     public void SaveHost(StoredHost h, string? password, string? key, string? keyName)
     {
-        if (!Allowed(Auth.Perm.HostsEdit, "хост: сохранить")) return;
-        var isNew = !Hosts.Contains(h);
-        // новый — в папку, где есть право «Inventory»; существующий — право на сам хост
-        if (isNew ? !AllowedOnFolder(Auth.Perm.HostsEdit, h.Config.FolderId, "хост: добавить в эту папку") : !AllowedOn(Auth.Perm.HostsEdit, h, "хост: изменить")) return;
+        // свежая копия из базы: окно могло уже переписать Config (адрес) — для делегата сверяем и фиксируем папку
+        var prev = _store.LoadHosts().FirstOrDefault(x => x.Id == h.Id);
+        var isNew = prev is null;
+        var isAdmin = Can(Auth.Perm.HostsEdit);
+
+        // Окно правки уже переписало h.Config в памяти сессии. При отказе вернуть прежнее: иначе опрос, терминал и файлы
+        // (ForConnect: адрес из памяти, пароль и ключ — из хранилища) понесут сохранённую учётку на отвергнутый адрес.
+        void Revert()
+        {
+            if (prev is null) return;
+            var c = h.Config; var p = prev.Config;
+            c.Name = p.Name; c.Host = p.Host; c.Port = p.Port; c.Username = p.Username; c.Auth = p.Auth;
+            c.UseSudo = p.UseSudo; c.FolderId = p.FolderId; c.DistroHint = p.DistroHint;
+        }
+
+        if (isNew)
+        {
+            if (h.Config.FolderId.Length == 0 && !isAdmin)
+            {
+                DenyPolicy("хост: добавить", "Хост в корне делегату заводить нельзя.");
+                return;
+            }
+            if (!AllowedEditHostsIn(h.Config.FolderId, "хост: добавить в эту папку")) return;
+        }
+        else
+        {
+            // делегат не меняет папку (иначе «переложит» хост админа к себе)
+            if (!isAdmin) h.Config.FolderId = prev!.Config.FolderId;
+            if (!AllowedEditHost(h, "хост: изменить")) { Revert(); return; }
+        }
+
+        var err = CheckHostPolicy(h, isAdmin, out var warnings);
+        if (err is not null)
+        {
+            Revert();
+            DenyPolicy(isNew ? "хост: добавить" : "хост: изменить", err);
+            return;
+        }
+        if (warnings.Count > 0) Warn(string.Join(" ", warnings));
+
+        // делегат сменил адрес/порт — старые пароль и ключ не едут на новый адрес: что не введено заново, стирается
+        if (!isNew && !isAdmin)
+        {
+            var addrChanged = !string.Equals(prev!.Config.Host.Trim(), h.Config.Host.Trim(), StringComparison.OrdinalIgnoreCase)
+                || prev.Config.Port != h.Config.Port;
+            if (addrChanged)
+            {
+                var none = password is null && key is null;
+                password ??= "";
+                key ??= "";
+                _audit.Write(Who, "хост: секреты стёрты",
+                    $"{h.Config.Title}: смена адреса {prev.Config.Host}:{prev.Config.Port} → {h.Config.Host}:{h.Config.Port}" +
+                    (none ? " без новой учётки" : " — прежние пароль и ключ заменены введёнными"));
+            }
+        }
+
         _store.SaveHost(h, password, key, keyName);
         if (isNew) Hosts.Add(h);
+        else if (!Hosts.Contains(h) && Hosts.FirstOrDefault(x => x.Id == h.Id) is null) Hosts.Add(h);
         _audit.Write(Who, isNew ? "хост: добавлен" : "хост: изменён",
             (h.IsWindows ? $"{h.Config.Title} (Windows, RDP {h.Config.Host}:{h.Config.Port})" : $"{h.Config.Title} ({h.Config.Username}@{h.Config.Host}:{h.Config.Port})") +
             (password is not null ? (password.Length > 0 ? ", пароль задан" : ", пароль убран") : "") +
@@ -739,6 +792,7 @@ public sealed partial class WebSession : IDisposable
 
     public void DeleteHost(StoredHost h)
     {
+        // удаление хоста — только полный Inventory (hosts.edit)
         if (!AllowedOn(Auth.Perm.HostsEdit, h, "хост: удалить")) return;
         _store.DeleteHost(h.Id);
         _store.DeleteFleet(h.Id);
@@ -751,8 +805,24 @@ public sealed partial class WebSession : IDisposable
     public void SaveFolder(HostFolder f)
     {
         var isNew = !_allFolders.Any(x => x.Id == f.Id);
-        // новая — внутри папки, где есть право «Inventory» (в корне — только с правом на «всё»); переименовать — право на саму папку
-        if (isNew ? !AllowedOnFolder(Auth.Perm.HostsEdit, f.ParentId, "папка: создать здесь") : !AllowedOnFolder(Auth.Perm.HostsEdit, f.Id, "папка: изменить «" + f.Name + "»")) return;
+        if (isNew)
+        {
+            if (f.ParentId.Length == 0 && !Can(Auth.Perm.HostsEdit))
+            {
+                Deny(Auth.Perm.InvFolders, "папка: создать в корне");
+                return;
+            }
+            if (!AllowedManageFoldersIn(f.ParentId, "папка: создать здесь")) return;
+        }
+        else
+        {
+            // переименовать: админ — на саму; делегат — inv.folders на родителя
+            if (!CanRenameFolder(f))
+            {
+                Deny(Auth.Perm.InvFolders, "папка: изменить «" + f.Name + "»");
+                return;
+            }
+        }
         _store.SaveFolder(f);
         if (isNew) { Folders.Add(f); _allFolders.Add(f); }
         _audit.Write(Who, isNew ? "папка: создана" : "папка: изменена", FolderPath(f.Id));
@@ -761,14 +831,20 @@ public sealed partial class WebSession : IDisposable
 
     public void DeleteFolder(HostFolder f)
     {
-        // содержимое переезжает в родителя — нужно право «Inventory» на родителя (в корне — на «всё»)
-        if (!AllowedOnFolder(Auth.Perm.HostsEdit, f.ParentId, "папка: удалить «" + f.Name + "»")) return;
+        if (!CanRemoveFolder(f))
+        {
+            if (_store.HasFolderPolicy(f.Id) && !CanOnFolder(Auth.Perm.HostsEdit, f.ParentId))
+                Deny(Auth.Perm.HostsEdit, "папка: удалить «" + f.Name + "» (есть правила — только администратор)");
+            else
+                Deny(Auth.Perm.InvFolders, "папка: удалить «" + f.Name + "»");
+            return;
+        }
         var path = FolderPath(f.Id);
         // все хосты и подпапки из базы, не только видимые этому пользователю
         foreach (var h in _store.LoadHosts().Where(h => h.Config.FolderId == f.Id)) { h.Config.FolderId = f.ParentId; _store.SaveHost(h); }
         foreach (var h in Hosts.Where(h => h.Config.FolderId == f.Id)) h.Config.FolderId = f.ParentId;
         foreach (var sub in _allFolders.Where(x => x.ParentId == f.Id)) { sub.ParentId = f.ParentId; _store.SaveFolder(sub); }
-        _store.DeleteFolder(f.Id);
+        _store.DeleteFolder(f.Id); // вместе с folder_policy
         _store.DeleteAssignmentsOn(f.Id);
         Folders.Remove(f);
         _allFolders.RemoveAll(x => x.Id == f.Id);

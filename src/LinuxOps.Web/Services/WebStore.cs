@@ -45,6 +45,7 @@ public sealed partial class WebStore
             CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, mode TEXT, host TEXT, action TEXT, status TEXT, preview TEXT, detail TEXT, who TEXT);
             CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL, detail TEXT);
             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS folder_policy(folder_id TEXT PRIMARY KEY, json TEXT NOT NULL);
             """);
         // роли/назначения и однократные переносы прав — при старте, не при первом входе
         EnsureAuthSchema();
@@ -308,6 +309,7 @@ public sealed partial class WebStore
     {
         using var c = Open();
         Exec(c, "DELETE FROM folders WHERE id=$id", ("$id", id));
+        Exec(c, "DELETE FROM folder_policy WHERE folder_id=$id", ("$id", id));
     }
 
     // ---------- настройки ----------

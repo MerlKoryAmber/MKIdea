@@ -1,5 +1,6 @@
 @* Поиск группы или человека в AD (учётка поиска из настроек). Щелчок по строке или Enter — выбрать. *@
 @inject WebStore Store
+@inject IJSRuntime JS
 
 <div class="ad-picker">
     <input class="input" placeholder="@(Groups ? "найти группу AD: часть имени" : "найти человека: логин или имя")"
@@ -8,12 +9,12 @@
     else if (_error.Length > 0) { <div class="muted small">@_error</div> }
     else if (_items.Count > 0)
     {
-        <div class="ad-results">
+        @* одной строкой: имя группы (у человека — и ФИО); описание и OU — во всплывающей подсказке (владелец 08.12.2026) *@
+        <div class="ad-results" @ref="_list">
             @foreach (var e in _items)
             {
-                <div class="ad-row @(Taken.Contains(e.Sam, StringComparer.OrdinalIgnoreCase) ? "taken" : "")" @onmousedown="() => Pick(e.Sam)">
-                    <b>@e.Sam</b>@if (!string.Equals(e.Name, e.Sam, StringComparison.OrdinalIgnoreCase)) { <span> — @e.Name</span> }
-                    @if (e.Info.Length > 0) { <div class="muted small">@e.Info</div> }
+                <div class="ad-row @(Taken.Contains(e.Sam, StringComparer.OrdinalIgnoreCase) ? "taken" : "")" title="@e.Info" @onmousedown="() => Pick(e.Sam)">
+                    <b>@e.Sam</b>@if (!e.IsGroup && !string.Equals(e.Name, e.Sam, StringComparison.OrdinalIgnoreCase)) { <span class="muted"> — @e.Name</span> }
                 </div>
             }
         </div>
@@ -31,6 +32,15 @@
     private List<LdapAuth.DirEntry> _items = new();
     private bool _busy, _done;
     private CancellationTokenSource? _cts;
+    private ElementReference _list;
+    private bool _reveal;
+
+    protected override async Task OnAfterRenderAsync(bool first)
+    {
+        if (!_reveal || _items.Count == 0) return;
+        _reveal = false;
+        try { await JS.InvokeVoidAsync("lo.reveal", _list); } catch (JSException) { } catch (JSDisconnectedException) { }
+    }
 
     private async Task Changed()
     {
@@ -46,7 +56,7 @@
         var pw = Store.Unprotect(s.AdLookupPasswordEnc);
         var (items, error) = await Task.Run(() => LdapAuth.Find(s, pw, q, Groups));
         if (cts.IsCancellationRequested) return;
-        _items = items; _error = error; _busy = false; _done = true;
+        _items = items; _error = error; _busy = false; _done = true; _reveal = true;
     }
 
     private async Task Key(KeyboardEventArgs e)

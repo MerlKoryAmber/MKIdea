@@ -39,7 +39,7 @@
     <main class="body">
         @switch (S.Tab)
         {
-            case "inventory" when S.Can(Perm.HostsEdit): <InventoryTab S="S" />; break;
+            case "inventory" when S.CanInventoryTab: <InventoryTab S="S" />; break;
             case "actions" when S.Can(Perm.Actions): <ActionsTab S="S" />; break;
             case "fleet" when S.Can(Perm.FleetView): <FleetTab S="S" />; break;
             case "reports" when S.Can(Perm.Reports): <ReportsTab S="S" />; break;
@@ -111,7 +111,7 @@
                 "terminal" => S.Can(Perm.Terminal) || S.Can(Perm.Rdp) || S.Can(Perm.RdpPoolAdmin) || S.Can(Perm.RdpPoolUser),
                 "powershell" => S.Can(Perm.Vcenter),
                 "fleet" => S.Can(Perm.FleetView),
-                "inventory" => S.Can(Perm.HostsEdit),
+                "inventory" => S.CanInventoryTab,
                 _ => true
             }
         });

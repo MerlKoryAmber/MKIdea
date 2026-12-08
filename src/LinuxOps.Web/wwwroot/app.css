@@ -378,6 +378,9 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 /* доступ и роли: выбранные группы, поиск AD */
 .access-window { width: 760px; max-width: calc(100vw - 32px); max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
 .access-window .grid td { white-space: normal; }
+.access-window .window-body { overflow: auto; }
+.policy-edit { display: grid; gap: 6px; max-width: 520px; }
+.policy-edit label.small { display: grid; gap: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; align-items: center; }
 .chip-x { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 9px; border-radius: 12px; background: var(--selected); font-size: 12.5px; }
 .chip-x button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; opacity: .7; }

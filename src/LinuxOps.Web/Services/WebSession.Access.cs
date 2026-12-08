@@ -27,8 +27,32 @@ public sealed partial class WebSession
     /// <summary>Админ сервиса — есть права только для админов (vCenter и Inventory), а их даёт лишь встроенная «Админ» на всё.</summary>
     public bool IsAdmin => Perm.AdminOnly.All(Can);
 
-    /// <summary>Выдать или снять назначение с этой ролью: роль с админскими правами — только админ (иначе «Настройки» → назначить себе «Админ»).</summary>
-    public bool MayGrant(Role? r) => r is not null && (IsAdmin || !r.Perms.Any(Perm.AdminOnly.Contains));
+    /// <summary>
+    /// Выдать или снять назначение с этой ролью: роль с AdminOnly или AdminOnlyGrant — только админ
+    /// (иначе «Настройки» → назначить себе «Админ» или роль с inv.*).
+    /// </summary>
+    public bool MayGrant(Role? r) => r is not null && (IsAdmin ||
+        (!r.Perms.Any(Perm.AdminOnly.Contains) && !r.Perms.Any(Perm.AdminOnlyGrant.Contains)));
+
+    /// <summary>Вкладка Inventory: полный Inventory или делегирование в папке.</summary>
+    public bool CanInventoryTab => Can(Perm.HostsEdit) || Can(Perm.InvHosts) || Can(Perm.InvFolders);
+
+    /// <summary>hosts.edit или inv.hosts на хосте (где проверяется inv.* — hosts.edit тоже подходит).</summary>
+    public bool CanEditHost(StoredHost h) => CanOn(Perm.HostsEdit, h) || CanOn(Perm.InvHosts, h);
+
+    /// <summary>hosts.edit или inv.hosts на папке.</summary>
+    public bool CanEditHostsIn(string folderId) => CanOnFolder(Perm.HostsEdit, folderId) || CanOnFolder(Perm.InvHosts, folderId);
+
+    /// <summary>hosts.edit или inv.folders на папке (создать подпапку здесь).</summary>
+    public bool CanManageFoldersIn(string folderId) => CanOnFolder(Perm.HostsEdit, folderId) || CanOnFolder(Perm.InvFolders, folderId);
+
+    /// <summary>Переименовать: админ — на саму папку; делегат — inv.folders на родителя (выданную папку не трогает).</summary>
+    public bool CanRenameFolder(HostFolder f) =>
+        CanOnFolder(Perm.HostsEdit, f.Id) || CanOnFolder(Perm.InvFolders, f.ParentId);
+
+    /// <summary>Удалить папку: право на родителя; папка со своими правилами — только админ.</summary>
+    public bool CanRemoveFolder(HostFolder f) =>
+        (CanOnFolder(Perm.HostsEdit, f.ParentId) || (CanOnFolder(Perm.InvFolders, f.ParentId) && !_store.HasFolderPolicy(f.Id)));
 
     /// <summary>Менять учётку (пароль, TOTP, токен, вкл/выкл, удалить): с назначенной ролью админа — только админ.</summary>
     public bool MayManage(string who, bool local, bool api)
@@ -79,10 +103,10 @@ public sealed partial class WebSession
         return false;
     }
 
-    /// <summary>Проверки в окне хоста: существующий — право «Inventory» на него, новый — на папку, куда его кладут.</summary>
+    /// <summary>Проверки в окне хоста: существующий — inv.hosts/hosts.edit на него, новый — на папку.</summary>
     private bool CanTestHost(StoredHost h, string what) => Hosts.Contains(h)
-        ? AllowedOn(Perm.HostsEdit, h, what)
-        : AllowedOnFolder(Perm.HostsEdit, h.Config.FolderId, what + ": новый хост в эту папку");
+        ? AllowedEditHost(h, what)
+        : AllowedEditHostsIn(h.Config.FolderId, what + ": новый хост в эту папку");
 
     /// <summary>Запуск по нескольким хостам: право нужно на каждом, иначе — отказ со списком (без частичного запуска).</summary>
     private bool AllHostsAllowed(string perm, IEnumerable<StoredHost> hosts, string what)

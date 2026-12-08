@@ -10,6 +10,44 @@
                 @(Item is HostFolder ? "Назначение на папку действует на её хосты и вложенные папки." : "Назначение только на этот хост.")
                 Изменения — сразу; у вошедших — после обновления страницы.
             </div>
+
+            @if (Item is HostFolder folder)
+            {
+                @* правила сети для делегатов — здесь, рядом с назначениями (владелец 08.12.2026 искал их в «Доступ…») *@
+                var src = S.PolicySource(folder.Id);
+                <div class="section-title">Сеть для делегатов Inventory</div>
+                <div class="muted small" style="margin-bottom:6px">
+                    Куда тот, у кого роль с «Inventory: хосты», может заводить хосты в этой папке и ниже.
+                    @if (src is null) { <b>Сейчас правил нет — делегаты хосты здесь не заводят.</b> }
+                    else if (src.Value.From.Length > 0) { <span>Сейчас действуют правила от «@src.Value.From».</span> }
+                </div>
+                @if (src is { } s0)
+                {
+                    <div class="small" style="margin-bottom:6px">@s0.Policy.HintText()</div>
+                }
+                @if (S.Can(Perm.HostsEdit))
+                {
+                    <div class="policy-edit">
+                        <label class="small">Подсети (CIDR), через запятую или с новой строки
+                            <textarea class="input" rows="2" @bind="_pSubnets" placeholder="192.168.0.0/24"></textarea>
+                        </label>
+                        <label class="small">DNS-суффиксы
+                            <input class="input" @bind="_pDns" placeholder="net.example.loc" />
+                        </label>
+                        <div class="small">
+                            Типы хостов:
+                            <label style="margin-left:8px"><input type="checkbox" @bind="_pLinux" /> Linux</label>
+                            <label style="margin-left:8px"><input type="checkbox" @bind="_pWindows" /> Windows</label>
+                        </div>
+                        <div class="wrap" style="margin-top:6px">
+                            <button class="btn primary" @onclick="() => SavePolicy(folder)">Сохранить правила этой папки</button>
+                            @if (_ownPolicy) { <button class="btn" style="margin-left:8px" @onclick="() => ClearPolicy(folder)" title="Будут действовать правила папки выше, если есть">Снять свои</button> }
+                        </div>
+                    </div>
+                }
+            }
+
+            <div class="section-title" style="margin-top:14px">Кто имеет доступ</div>
             <table class="grid">
                 <thead><tr><th>Кто</th><th>Роль</th><th>Права</th><th style="width:170px">Откуда</th><th style="width:32px"></th></tr></thead>
                 <tbody>
@@ -72,7 +110,44 @@
     private WhoPicker.Picked? _who;
     private string _roleId = "operator", _msg = "";
 
-    protected override void OnInitialized() => Reload();
+    private string _pSubnets = "", _pDns = "";
+    private bool _pLinux, _pWindows, _ownPolicy;
+
+    protected override void OnInitialized()
+    {
+        Reload();
+        LoadPolicy();
+    }
+
+    /// <summary>Поля правки — свои правила папки (не унаследованные).</summary>
+    private void LoadPolicy()
+    {
+        if (Item is not HostFolder f) return;
+        var own = S.OwnFolderPolicy(f.Id);
+        _ownPolicy = own is not null;
+        _pSubnets = own is null ? "" : string.Join("\n", own.Subnets);
+        _pDns = own is null ? "" : string.Join(", ", own.DnsSuffixes);
+        _pLinux = own?.Kinds.Contains(FolderPolicy.KindLinux) ?? false;
+        _pWindows = own?.Kinds.Contains(FolderPolicy.KindWindows) ?? false;
+    }
+
+    private static List<string> SplitList(string text) =>
+        text.Split(new[] { '\n', '\r', ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+    private void SavePolicy(HostFolder f)
+    {
+        var p = new FolderPolicy { Subnets = SplitList(_pSubnets), DnsSuffixes = SplitList(_pDns) };
+        if (_pLinux) p.Kinds.Add(FolderPolicy.KindLinux);
+        if (_pWindows) p.Kinds.Add(FolderPolicy.KindWindows);
+        if (p.Kinds.Count == 0 && (p.Subnets.Count > 0 || p.DnsSuffixes.Count > 0)) { _msg = "Отметьте хотя бы один тип хостов — иначе завести нельзя ничего."; return; }
+        if (S.SaveFolderPolicy(f.Id, p)) { _msg = p.IsEmpty ? "Свои правила сняты." : "Правила сохранены."; LoadPolicy(); }
+        else _msg = "Правила не сохранены — см. сообщение вверху.";
+    }
+
+    private void ClearPolicy(HostFolder f)
+    {
+        if (S.SaveFolderPolicy(f.Id, null)) { _msg = "Свои правила сняты."; LoadPolicy(); }
+    }
 
     private void Reload()
     {

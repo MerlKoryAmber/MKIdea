@@ -36,6 +36,10 @@
         <label class="check small" style="margin-top:4px"><input type="checkbox" @bind="_dropPassword" /> убрать сохранённый пароль</label>
     }
     <label class="check" style="margin:10px 0"><input type="checkbox" @bind="_sudo" /> Выполнять через sudo</label>
+    @if (_policy.Length > 0)
+    {
+        <div class="muted small" style="margin:4px 0 8px">@_policy</div>
+    }
     <div class="row" style="gap:10px">
         <button class="btn" @onclick="Test" disabled="@_testing">Проверить подключение</button>
         <span class="small @(_testOk ? "ok-text" : "muted")">@_testText</span>
@@ -54,7 +58,7 @@
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
     [Parameter, EditorRequired] public UiDialog D { get; set; } = null!;
 
-    private string _name = "", _host = "", _port = "22", _user = "root", _auth = "Key", _password = "", _error = "", _testText = "";
+    private string _name = "", _host = "", _port = "22", _user = "root", _auth = "Key", _password = "", _error = "", _testText = "", _policy = "";
     private bool _sudo = true, _hasPassword, _dropPassword, _testing, _testOk;
     private string? _key, _keyName;
     private string _keyState = "none"; // none | has | removed
@@ -68,6 +72,7 @@
         _sudo = c.UseSudo;
         _hasPassword = h.HasPassword;
         if (h.HasKey) { _keyState = "has"; _keyName = h.KeyName; }
+        _policy = S.PolicyHint(c.FolderId);
     }
 
     private string KeyText => _key is { Length: > 0 } ? $"загружен: {_keyName}"

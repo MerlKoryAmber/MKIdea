@@ -13,7 +13,9 @@ public static class Perm
     public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
     public const string History = "history.view";     // вкладка History: запуски по своим хостам
     public const string Reports = "reports.view";     // вкладка Reports: сводки по своим хостам
-    public const string HostsEdit = "hosts.edit";     // Inventory: хосты, папки, секреты
+    public const string HostsEdit = "hosts.edit";     // Inventory: хосты, папки, секреты (полный — только админ)
+    public const string InvHosts = "inv.hosts";       // Inventory в папке: создавать и править хосты, задавать учётку
+    public const string InvFolders = "inv.folders";   // Inventory в папке: подпапки — создать, переименовать, удалить
     public const string Terminal = "ssh.terminal";    // терминал SSH под учёткой хоста (обычно — полный доступ к хосту)
     public const string Rdp = "rdp";                  // RDP: пускает к машине, вход — своей доменной учёткой
     public const string RdpPoolAdmin = "rdp.pool.admin"; // пул админов: доменная учётка, пароль на один сеанс
@@ -37,6 +39,8 @@ public static class Perm
         (History, "Вкладка History: запуски по своим хостам"),
         (Reports, "Вкладка Reports: сводки по своим хостам"),
         (HostsEdit, "Inventory: хосты, папки, пароли и ключи (только встроенная «Админ»)"),
+        (InvHosts, "Inventory: хосты (в папке — создавать и править, задавать учётку)"),
+        (InvFolders, "Inventory: папки (подпапки — создать, переименовать, удалить)"),
         (Terminal, "Терминал SSH (под учёткой хоста — обычно полный доступ)"),
         (Rdp, "RDP (вход своей доменной учёткой)"),
         (RdpPoolAdmin, "RDP: пул админов (доменная учётка, пароль на один сеанс)"),
@@ -55,13 +59,20 @@ public static class Perm
     public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose };
 
     /// <summary>В своих ролях не выдаются.</summary>
-    /// Inventory — только админы (владелец, 22.11.2026): остальным вкладка не показывается.
+    /// Inventory полный и vCenter — только админы (владелец, 22.11.2026).
     public static readonly HashSet<string> AdminOnly = new() { Vcenter, HostsEdit };
+
+    /// <summary>
+    /// В своих ролях есть, но назначить роль с ними может только админ (не владелец «Настроек»).
+    /// Иначе «Настройки» → роль с inv.* → себе заведение хостов.
+    /// </summary>
+    public static readonly HashSet<string> AdminOnlyGrant = new() { InvHosts, InvFolders };
 
     public static string Short(string id) => id switch
     {
         HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить",
         Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
+        InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
         FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",

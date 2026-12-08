@@ -4,19 +4,19 @@
             <div class="section-title">Inventory · хосты и vCenter</div>
             <div class="muted small" style="margin:2px 0 8px">Хосты Linux (SSH) и Windows (RDP) по папкам. Правая кнопка — меню.</div>
             <div class="wrap">
-                <button class="btn" style="min-width:110px" title="Новый хост — в выделенную папку" @onclick="AddHost" disabled="@(!CanAdd)">+ Хост Linux</button>
-                <button class="btn" style="min-width:120px" title="Хост Windows (RDP) — в выделенную папку" @onclick="AddWinHost" disabled="@(!CanAdd)">+ Хост Windows</button>
+                <button class="btn" style="min-width:110px" title="Новый хост — в выделенную папку" @onclick="AddHost" disabled="@(!CanAddHost)">+ Хост Linux</button>
+                <button class="btn" style="min-width:120px" title="Хост Windows (RDP) — в выделенную папку" @onclick="AddWinHost" disabled="@(!CanAddHost)">+ Хост Windows</button>
                 <button class="btn" style="min-width:96px" disabled title="Профили vCenter в вебе пока нет: PowerCLI — во вкладке PowerShell (Connect-VIServer)">+ vCenter</button>
-                <button class="btn" style="min-width:90px;margin-right:16px" title="Новая папка — внутри выделенной" @onclick="AddFolder" disabled="@(!CanAdd)">+ Папка</button>
+                <button class="btn" style="min-width:90px;margin-right:16px" title="Новая папка — внутри выделенной" @onclick="AddFolder" disabled="@(!CanAddFolder)">+ Папка</button>
                 <button class="btn" style="min-width:96px" title="Хост — правка, папка — переименовать (или двойной щелчок)" @onclick="Edit" disabled="@(!CanEdit(_sel))">Изменить</button>
-                <button class="btn" style="min-width:110px" @onclick="Duplicate" disabled="@(_sel is not StoredHost || !CanAdd)">Дублировать</button>
-                <button class="btn" style="min-width:96px;margin-right:16px" title="Папка удаляется без хостов: они переезжают на уровень выше" @onclick="Remove" disabled="@(!CanDelete(_sel))">Удалить</button>
-                <button class="btn" style="min-width:96px" title="Хосты списком из CSV: шаблон — в окне импорта" @onclick="() => _import = true" disabled="@Ro">Импорт…</button>
-                <button class="btn" style="min-width:120px" title="Логин и ключ или пароль сразу на несколько хостов Linux (выделенная папка — все её хосты)" @onclick="() => _creds = true" disabled="@Ro">Учётка SSH…</button>
+                <button class="btn" style="min-width:110px" @onclick="Duplicate" disabled="@(_sel is not StoredHost || !CanAddHost)">Дублировать</button>
+                <button class="btn" style="min-width:96px;margin-right:16px" title="@DeleteTitle(_sel)" @onclick="Remove" disabled="@(!CanDelete(_sel))">Удалить</button>
+                <button class="btn" style="min-width:96px" title="@(AdminInv ? "Хосты списком из CSV: шаблон — в окне импорта" : "Только администратор")" @onclick="() => _import = true" disabled="@(!AdminInv)">Импорт…</button>
+                <button class="btn" style="min-width:120px" title="Логин и ключ или пароль сразу на несколько хостов Linux (выделенная папка — все её хосты)" @onclick="() => _creds = true" disabled="@(!CanCreds)">Учётка SSH…</button>
             </div>
         </div>
         <div class="scroll tree-wrap" style="margin:8px">
-            <HostTree S="S" @bind-Selected="_sel" Activated="Open" Drop="@(Ro ? default : EventCallback.Factory.Create<(object Item, string FolderId)>(this, OnDrop))" Context="@(Ro && !S.Can(Perm.Settings) ? default : EventCallback.Factory.Create<(object Item, double X, double Y)>(this, ShowMenu))" Empty="Пусто. Добавьте хост кнопкой выше." />
+            <HostTree S="S" @bind-Selected="_sel" Activated="Open" Drop="@(AdminInv ? EventCallback.Factory.Create<(object Item, string FolderId)>(this, OnDrop) : default)" Context="@((HasInv || S.Can(Perm.Settings)) ? EventCallback.Factory.Create<(object Item, double X, double Y)>(this, ShowMenu) : default)" Empty="Пусто. Добавьте хост кнопкой выше." />
         </div>
     </section>
 </div>
@@ -28,19 +28,19 @@
         <button @onclick="() => Do(Edit)" disabled="@(!CanEdit(m.Item))">@(m.Item is HostFolder ? "Переименовать" : "Изменить")</button>
         @if (m.Item is StoredHost)
         {
-            <button @onclick="() => Do(Duplicate)" disabled="@(!CanAdd)">Дублировать</button>
+            <button @onclick="() => Do(Duplicate)" disabled="@(!CanAddHost)">Дублировать</button>
         }
         else
         {
-            <button @onclick="() => Do(AddHost)" disabled="@(!CanAdd)">+ Хост Linux сюда</button>
-            <button @onclick="() => Do(AddWinHost)" disabled="@(!CanAdd)">+ Хост Windows сюда</button>
-            <button @onclick="() => Do(AddFolder)" disabled="@(!CanAdd)">+ Папка внутри</button>
+            <button @onclick="() => Do(AddHost)" disabled="@(!CanAddHost)">+ Хост Linux сюда</button>
+            <button @onclick="() => Do(AddWinHost)" disabled="@(!CanAddHost)">+ Хост Windows сюда</button>
+            <button @onclick="() => Do(AddFolder)" disabled="@(!CanAddFolder)">+ Папка внутри</button>
         }
-        <button @onclick="() => Do(OpenMove)" disabled="@(!CanDelete(m.Item))">@MoveText(m.Item)</button>
+        <button @onclick="() => Do(OpenMove)" disabled="@(!AdminInv || !CanDelete(m.Item))" title="@(AdminInv ? "" : "Только администратор")">@MoveText(m.Item)</button>
         <hr />
-        <button @onclick="() => Do(OpenAccess)" disabled="@(!S.Can(Perm.Settings))" title="@(S.Can(Perm.Settings) ? "Кто и с какой ролью имеет доступ" : "Нужно право «Настройки»")">Доступ…</button>
+        <button @onclick="() => Do(OpenAccess)" disabled="@(!S.Can(Perm.Settings))" title="@(S.Can(Perm.Settings) ? "Кто и с какой ролью имеет доступ" : "Нужно право «Настройки»")">@(m.Item is HostFolder ? "Доступ и сеть…" : "Доступ…")</button>
         <hr />
-        <button @onclick="() => Do(Remove)" disabled="@(!CanDelete(m.Item))">Удалить</button>
+        <button @onclick="() => Do(Remove)" disabled="@(!CanDelete(m.Item))" title="@DeleteTitle(m.Item)">Удалить</button>
     </div>
 }
 
@@ -69,7 +69,8 @@
     private object? _access;
     private bool _import, _creds;
 
-    private void ShowMenu((object Item, double X, double Y) m) => _menu = m;
+    // пункты меню работают с выделенным (_sel) — правый щелчок выделяет то, на чём меню открыто
+    private void ShowMenu((object Item, double X, double Y) m) { _sel = m.Item; _menu = m; }
 
     // у правого и нижнего края меню прижимается внутрь (min() в стиле)
     private static string Px(double v) => Math.Max(4, v).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
@@ -92,6 +93,7 @@
 
     private void OpenMove()
     {
+        if (!AdminInv) return;
         _move = _sel switch
         {
             StoredHost h => (MoveSet(h), null),
@@ -115,24 +117,34 @@
 
     private void OpenAccess() { if (S.Can(Perm.Settings)) _access = _sel; }
 
-    /// <summary>Нет права «Inventory» нигде — меню и окна правки не нужны.</summary>
-    private bool Ro => !S.Can(Perm.HostsEdit);
+    /// <summary>Полный Inventory админа (удаление хостов, перемещение, импорт, перетаскивание).</summary>
+    private bool AdminInv => S.Can(Perm.HostsEdit);
+    private bool HasInv => S.CanInventoryTab;
+    private bool CanCreds => S.Can(Perm.HostsEdit) || S.Can(Perm.InvHosts);
 
-    // права на конкретный объект (как проверяет сервис): добавить — в папку; изменить — сам объект; удалить папку — её родитель
-    private bool CanAdd => S.CanOnFolder(Perm.HostsEdit, TargetFolder);
+    private bool CanAddHost => S.CanEditHostsIn(TargetFolder);
+    private bool CanAddFolder => S.CanManageFoldersIn(TargetFolder);
 
     private bool CanEdit(object? item) => item switch
     {
-        StoredHost h => S.CanOn(Perm.HostsEdit, h),
-        HostFolder f => S.CanOnFolder(Perm.HostsEdit, f.Id),
+        StoredHost h => S.CanEditHost(h),
+        HostFolder f => S.CanRenameFolder(f),
         _ => false
     };
 
     private bool CanDelete(object? item) => item switch
     {
         StoredHost h => S.CanOn(Perm.HostsEdit, h),
-        HostFolder f => S.CanOnFolder(Perm.HostsEdit, f.ParentId),
+        HostFolder f => S.CanRemoveFolder(f),
         _ => false
+    };
+
+    private string DeleteTitle(object? item) => item switch
+    {
+        StoredHost => AdminInv ? "Удалить хост" : "Только администратор",
+        HostFolder f when !AdminInv && !S.CanRemoveFolder(f) => "Только администратор",
+        HostFolder => "Папка удаляется без хостов: они переезжают на уровень выше",
+        _ => ""
     };
 
     private string TargetFolder => _sel switch
@@ -175,9 +187,18 @@
     private async Task AddFolder()
     {
         var f = new HostFolder { ParentId = TargetFolder };
-        if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Новая папка", Folder = f, Values = { ["name"] = "" } }) is not string name) return;
-        f.Name = name;
+        var values = new Dictionary<string, string> { ["name"] = "" };
+        if (AdminInv)
+        {
+            values["subnets"] = "";
+            values["dns"] = "";
+            values["kind_linux"] = "0";
+            values["kind_windows"] = "0";
+        }
+        if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Новая папка", Folder = f, Values = values }) is not FolderEdit edit) return;
+        f.Name = edit.Name;
         S.SaveFolder(f);
+        if (edit.PolicyEdited && AdminInv) S.SaveFolderPolicy(f.Id, edit.Policy);
         _sel = f;
     }
 
@@ -185,17 +206,31 @@
 
     private async Task Open(object? item)
     {
-        if (!CanEdit(item)) return; // без права на объект окно правки не открываем — всё равно не сохранить
+        if (!CanEdit(item) && !(item is HostFolder f0 && AdminInv && S.CanOnFolder(Perm.HostsEdit, f0.Id))) return;
         switch (item)
         {
             case StoredHost h:
                 await EditHost(h, false);
                 break;
             case HostFolder f:
-                if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Папка", Folder = f, Values = { ["name"] = f.Name } }) is string name)
+                // админ открывает папку и для правил, даже если «переименовать» по делегатской логике
+                if (!CanEdit(f) && !AdminInv) return;
+                var values = new Dictionary<string, string> { ["name"] = f.Name };
+                if (AdminInv)
                 {
-                    f.Name = name;
+                    var own = S.OwnFolderPolicy(f.Id);
+                    values["subnets"] = own is null ? "" : string.Join("\n", own.Subnets);
+                    values["dns"] = own is null ? "" : string.Join("\n", own.DnsSuffixes);
+                    values["kind_linux"] = own is null || own.Kinds.Contains(FolderPolicy.KindLinux) ? (own is null ? "0" : "1") : "0";
+                    values["kind_windows"] = own is not null && own.Kinds.Contains(FolderPolicy.KindWindows) ? "1" : "0";
+                    // пустая запись: галки выкл; если правил нет — галки выкл (не «по умолчанию linux»)
+                    if (own is null) { values["kind_linux"] = "0"; values["kind_windows"] = "0"; }
+                }
+                if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Папка", Folder = f, Values = values }) is FolderEdit edit)
+                {
+                    f.Name = edit.Name;
                     S.SaveFolder(f);
+                    if (edit.PolicyEdited && AdminInv) S.SaveFolderPolicy(f.Id, edit.Policy);
                 }
                 break;
         }
