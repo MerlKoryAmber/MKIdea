@@ -33,6 +33,9 @@ public sealed class HostFolder
 
 public sealed class HostConfig : IInventoryItem
 {
+    /// <summary>Префикс сетевого устройства в DistroHint: net-cisco, net-f5, net-checkpoint.</summary>
+    public const string NetPrefix = "net-";
+
     private bool _isSelected = true;
     private string _status = "—";
     private string _distroHint = string.Empty;
@@ -45,11 +48,50 @@ public sealed class HostConfig : IInventoryItem
     public string Auth { get; set; } = "PrivateKey";
     public string PrivateKeyPath { get; set; } = string.Empty;
     public string Password { get; set; } = string.Empty;
+    /// <summary>Пароль enable (Cisco). Как Password — DPAPI в defaults.</summary>
+    public string EnablePassword { get; set; } = string.Empty;
     /// <summary>Ключ текстом (LinuxOps.Web: из хранилища секретов). Не в JSON, на диск не пишется.</summary>
     [JsonIgnore] public string PrivateKeyText { get; set; } = string.Empty;
     /// <summary>Выполнять действия с привилегией sudo/root через sudo. Для root не используется.</summary>
     public bool UseSudo { get; set; } = true;
     public string FolderId { get; set; } = string.Empty;
+
+    /// <summary>Сетевое устройство (Cisco / F5 / Check Point): DistroHint начинается с net-.</summary>
+    [JsonIgnore] public bool IsNetwork => (_distroHint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Производитель: cisco / f5 / checkpoint (хвост после net-).</summary>
+    [JsonIgnore] public string NetVendor => IsNetwork ? _distroHint[NetPrefix.Length..].Trim().ToLowerInvariant() : "";
+
+    public static string NetHint(string vendor) => NetPrefix + vendor.Trim().ToLowerInvariant();
+
+    public static string NetVendorLabel(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "Cisco",
+        "f5" => "F5 BIG-IP",
+        "checkpoint" => "Check Point",
+        _ => vendor
+    };
+
+    public static string NetLetter(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "C",
+        "f5" => "F",
+        "checkpoint" => "P",
+        _ => "N"
+    };
+
+    public static string NetColor(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "#049FD9",
+        "f5" => "#E4002B",
+        "checkpoint" => "#E97724",
+        _ => "#6B7C8F"
+    };
+
+    /// <summary>Подсказку дистрибутива с опроса не писать поверх windows / net-*.</summary>
+    public static bool DistroHintLocked(string? hint) =>
+        string.Equals(hint, "windows", StringComparison.OrdinalIgnoreCase)
+        || (hint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
 
     public string DistroHint
     {
@@ -61,6 +103,8 @@ public sealed class HostConfig : IInventoryItem
             OnPropertyChanged(nameof(DistroBadge));
             OnPropertyChanged(nameof(DistroLetter));
             OnPropertyChanged(nameof(DistroColor));
+            OnPropertyChanged(nameof(IsNetwork));
+            OnPropertyChanged(nameof(NetVendor));
         }
     }
 
@@ -123,6 +167,10 @@ public sealed class AppDefaults
     public List<HostFolder> Folders { get; set; } = new();
     /// <summary>Хосты Windows (RDP). Пароль не хранится — спрашивается при каждом подключении.</summary>
     public List<WindowsHost> WindowsHosts { get; set; } = new();
+    /// <summary>Папка снимков конфигов сетевых устройств. Пусто — &lt;папка настроек&gt;\netconfigs.</summary>
+    public string NetConfigPath { get; set; } = "";
+    /// <summary>Срок хранения снимков (дней). Последняя версия хоста не удаляется.</summary>
+    public int NetConfigRetentionDays { get; set; } = 365;
 }
 
 /// <summary>Хост Windows в Inventory — подключение по RDP во вкладке «Подключения». Пароль не хранится.</summary>
@@ -387,6 +435,8 @@ public static class DistroLabel
     {
         if (string.IsNullOrWhiteSpace(hint)) return "—";
         var h = hint.Trim().ToLowerInvariant();
+        if (h.StartsWith(HostConfig.NetPrefix, StringComparison.Ordinal))
+            return HostConfig.NetVendorLabel(h[HostConfig.NetPrefix.Length..]);
         return h switch
         {
             "ubuntu" => "Ubuntu",
@@ -404,6 +454,8 @@ public static class DistroLabel
 
     public static string Letter(string? hint)
     {
+        if (!string.IsNullOrWhiteSpace(hint) && hint.StartsWith(HostConfig.NetPrefix, StringComparison.OrdinalIgnoreCase))
+            return HostConfig.NetLetter(hint[HostConfig.NetPrefix.Length..]);
         var label = FromHint(hint);
         return label switch
         {
@@ -420,18 +472,23 @@ public static class DistroLabel
         };
     }
 
-    public static string ColorHex(string? hint) => FromHint(hint) switch
+    public static string ColorHex(string? hint)
     {
-        "Ubuntu" => "#E95420",
-        "Debian" => "#A80030",
-        "RHEL" => "#EE0000",
-        "CentOS" => "#262577",
-        "Alma" => "#0F5C8C",
-        "SUSE" => "#73BA25",
-        "Rocky" => "#10B981",
-        "Fedora" => "#294172",
-        _ => "#8A9AAB"
-    };
+        if (!string.IsNullOrWhiteSpace(hint) && hint.StartsWith(HostConfig.NetPrefix, StringComparison.OrdinalIgnoreCase))
+            return HostConfig.NetColor(hint[HostConfig.NetPrefix.Length..]);
+        return FromHint(hint) switch
+        {
+            "Ubuntu" => "#E95420",
+            "Debian" => "#A80030",
+            "RHEL" => "#EE0000",
+            "CentOS" => "#262577",
+            "Alma" => "#0F5C8C",
+            "SUSE" => "#73BA25",
+            "Rocky" => "#10B981",
+            "Fedora" => "#294172",
+            _ => "#8A9AAB"
+        };
+    }
 
     public static IReadOnlyList<string> TagsForAction(IEnumerable<string> distros)
     {

@@ -18,49 +18,31 @@ public sealed class StoredHost
     /// <summary>Метка хоста Windows (RDP) в DistroHint: хранится в той же таблице, дерево, папки и права — общие.</summary>
     public const string WindowsHint = "windows";
 
-    /// <summary>Префикс сетевого устройства в DistroHint: net-cisco, net-f5, net-checkpoint.</summary>
-    public const string NetPrefix = "net-";
+    /// <summary>Префикс сетевого устройства в DistroHint — см. <see cref="HostConfig.NetPrefix"/>.</summary>
+    public const string NetPrefix = HostConfig.NetPrefix;
 
     /// <summary>Хост Windows: только RDP; Actions, опрос, терминал и файлы его пропускают.</summary>
     public bool IsWindows => Config.DistroHint == WindowsHint;
 
     /// <summary>Сетевое устройство (Cisco / F5 / Check Point): SSH-терминал, CVE прошивки, конфиги; без Actions/Files/опроса ОС.</summary>
-    public bool IsNetwork => (Config.DistroHint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
+    public bool IsNetwork => Config.IsNetwork;
 
     /// <summary>Производитель: cisco / f5 / checkpoint (хвост после net-).</summary>
-    public string NetVendor => IsNetwork ? Config.DistroHint![NetPrefix.Length..].Trim().ToLowerInvariant() : "";
+    public string NetVendor => Config.NetVendor;
 
     public bool HasEnable { get; set; }
 
-    public static string NetHint(string vendor) => NetPrefix + vendor.Trim().ToLowerInvariant();
+    public static string NetHint(string vendor) => HostConfig.NetHint(vendor);
 
-    public static string NetVendorLabel(string vendor) => vendor.Trim().ToLowerInvariant() switch
-    {
-        "cisco" => "Cisco",
-        "f5" => "F5 BIG-IP",
-        "checkpoint" => "Check Point",
-        _ => vendor
-    };
+    public static string NetVendorLabel(string vendor) => HostConfig.NetVendorLabel(vendor);
 
-    public static string NetLetter(string vendor) => vendor.Trim().ToLowerInvariant() switch
-    {
-        "cisco" => "C",
-        "f5" => "F",
-        "checkpoint" => "P",
-        _ => "N"
-    };
+    public static string NetLetter(string vendor) => HostConfig.NetLetter(vendor);
 
-    public static string NetColor(string vendor) => vendor.Trim().ToLowerInvariant() switch
-    {
-        "cisco" => "#049FD9",
-        "f5" => "#E4002B",
-        "checkpoint" => "#E97724",
-        _ => "#6B7C8F"
-    };
+    public static string NetColor(string vendor) => HostConfig.NetColor(vendor);
 
     /// <summary>Подсказку дистрибутива с опроса не писать поверх windows / net-*.</summary>
     public static bool DistroHintLocked(string? hint) =>
-        hint == WindowsHint || (hint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
+        hint == WindowsHint || HostConfig.DistroHintLocked(hint);
 }
 
 /// <summary>

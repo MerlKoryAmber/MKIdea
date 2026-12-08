@@ -14,7 +14,7 @@
                 Click="Connect_Click" ToolTip="Подключиться к этому хосту заново"/>
         <Button Content="Отключить" Style="{StaticResource Btn}" Height="28" Margin="0,0,8,0" Click="Disconnect_Click"
                 IsEnabled="{Binding Connected}"/>
-        <Button Content="SSH Files" Style="{StaticResource Btn}" Height="28" Margin="0,0,8,0" Click="Files_Click"
+        <Button x:Name="FilesBtn" Content="SSH Files" Style="{StaticResource Btn}" Height="28" Margin="0,0,8,0" Click="Files_Click"
                 ToolTip="Открыть этот хост в SSH Files"/>
         <Button Content="Очистить" Style="{StaticResource Btn}" Height="28" Click="Clear_Click"/>
       </StackPanel>

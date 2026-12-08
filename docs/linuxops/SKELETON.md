@@ -4,10 +4,10 @@
 
 | Контур | Содержимое |
 |--------|------------|
-| Inventory | дерево: хосты Linux, хосты Windows (RDP) и vCenter по папкам (вложенные, сворачиваются, перетаскивание мышью) → defaults.json (испорченный файл откладывается в `LinuxOps.defaults.broken-<время>.json` с предупреждением при старте; занятый — только чтение; запись атомарная через .tmp) |
-| Actions | дерево ресурсов с галочками (у папки — все внутри) · каталог · план · редактор действия; Bash по SSH на хостах, PowerShell на отмеченных vCenter |
-| SSH Files | дерево хостов Linux (без vCenter и Windows) + SFTP dual-pane + terminal command; sudo — просмотр чужих папок от root |
-| Подключения | дерево хостов Linux и Windows (без vCenter), общие вкладки сессий: SSH — xterm-эмулятор (`TerminalScreen` + `TerminalCanvas`), мышь для mc/htop; RDP — встроенный mstscax (`RdpControl` в `WindowsFormsHost`), окно подключения при каждом входе, Remote Credential Guard / Restricted Admin — галочки, с ними вход текущей учёткой Windows без логина и пароля; `app.manifest` подключает Common Controls 6 (без него mstscax падает на TaskDialogIndirect); класс клиента — первый, что реально создаётся, из MsRdpClient10, MsRdpClient9 (в Windows 10 1809 CLSID 10 зарегистрирован, но не создаётся) |
+| Inventory | дерево: хосты Linux, сетевые устройства (Cisco/F5/Check Point, `DistroHint` `net-*`), хосты Windows (RDP) и vCenter по папкам (вложенные, сворачиваются, перетаскивание мышью) → defaults.json (испорченный файл откладывается в `LinuxOps.defaults.broken-<время>.json` с предупреждением при старте; занятый — только чтение; запись атомарная через .tmp) |
+| Actions | дерево ресурсов с галочками (у папки — все внутри) · каталог · план · редактор действия; Bash по SSH на хостах Linux, «Версии ПО» ещё и для сетевых (прошивка + CVE), PowerShell на отмеченных vCenter |
+| SSH Files | дерево хостов Linux (без vCenter, Windows и сетевых) + SFTP dual-pane + terminal command; sudo — просмотр чужих папок от root |
+| Подключения | дерево хостов Linux, сетевых устройств и Windows (без vCenter), общие вкладки сессий: SSH — xterm-эмулятор (`TerminalScreen` + `TerminalCanvas`), мышь для mc/htop; RDP — встроенный mstscax (`RdpControl` в `WindowsFormsHost`), окно подключения при каждом входе, Remote Credential Guard / Restricted Admin — галочки, с ними вход текущей учёткой Windows без логина и пароля; `app.manifest` подключает Common Controls 6 (без него mstscax падает на TaskDialogIndirect); класс клиента — первый, что реально создаётся, из MsRdpClient10, MsRdpClient9 (в Windows 10 1809 CLSID 10 зарегистрирован, но не создаётся) |
 | PowerShell | как VS Code: скрипты (AvalonEdit, подсказки по мере набора, Ctrl+F, автоотступ) + настоящая консоль PowerShell с PSReadLine (ConPTY): список подсказок у курсора, серый хвост из истории; F5/F8 — в эту консоль; «vSphere…» — модули PowerCLI |
 | History | LinuxOps.history.json |
 
@@ -25,9 +25,10 @@
 - `UserProvisioning` + `AddUserWindow` — учётка на отмеченных хостах; с ключом и sudo — `/etc/sudoers.d/linuxops-<логин>` NOPASSWD, без ключа — группа sudo/wheel
 - `UserListStore` + `UserListWindow` — базовый список пользователей
 - `ChangeIp` (Core, общий с Web) + `ChangeIpWindow` — «Сменить IP…» в Actions (команда `ChangeHostIp`): один отмеченный хост Linux, проверка, смена с таймером отката на хосте, переподключение, адрес в Inventory и `known_hosts`
-- `AppSession` — общий Inventory: `Hosts`, `VCenters`, `WindowsHosts`, `Folders` (плоские списки; папка — `FolderId` у ресурса), событие `TreeChanged`; `Items` — для Actions (Linux + vCenter), `AllItems` — всё, `ConnectItems` — Linux + Windows
-- `IInventoryItem` (`HostConfig`, `VCenterProfile`, `WindowsHost`), `HostFolder`; `InventoryTree` (`FolderNode` / `ItemNode`) + `ResourceTree` — одно дерево на все вкладки (`Scope`: All / Actions / Linux / Connect): папки, галочки, поиск, перетаскивание
-- `HostDialogs` — добавить / изменить / дублировать / удалить ресурс и папку; `VCenterEditWindow`, `WindowsHostEditWindow`
+- `AppSession` — общий Inventory: `Hosts`, `VCenters`, `WindowsHosts`, `Folders` (плоские списки; папка — `FolderId` у ресурса), событие `TreeChanged`; `LinuxHosts` / `NetworkHosts`; `Items` — для Actions (хосты вкл. сетевые + vCenter), `AllItems` — всё, `ConnectItems` — Linux + сеть + Windows
+- `IInventoryItem` (`HostConfig`, `VCenterProfile`, `WindowsHost`), `HostFolder`; у `HostConfig` — `IsNetwork` / `NetVendor` / `EnablePassword`; `InventoryTree` (`FolderNode` / `ItemNode`) + `ResourceTree` — одно дерево на все вкладки (`Scope`: All / Actions / Linux / Connect): папки, галочки, поиск, перетаскивание
+- `HostDialogs` — добавить / изменить / дублировать / удалить ресурс и папку; `NetConfigWindow` — снимки конфигов сетевых; `VCenterEditWindow`, `WindowsHostEditWindow`
+- `LinuxOps.Services.Net` (Core): `NetSsh`, `NetFirmware`, `NetConfigNorm`, `NetFirmwareCheck`, `NetConfigStore` — прошивка, CVE, снимки на диске (DPAPI)
 - RDP: `RdpControl` (AxHost над mstscax, события `IMsTscAxEvents`, `IMsRdpExtendedSettings`) + `RdpSessionView` / `RdpSessionViewModel` (вкладка сессии, размер по вкладке, «Открыть в mstsc») + `RdpConnectWindow` (учётка, пароль — в памяти до закрытия вкладки, галочки); `TestCredential` — только Debug, учётка для проверки на лабе из DPAPI-файла владельца
 - ViewModels вкладок (`CommunityToolkit.Mvvm`)
 - `ActionCatalog` + `BuiltinActions` + `VsphereActions` + `ActionEditWindow`; `ActionDefinition.Kind` = bash | powershell, `Parameters` (у Bash — переменные окружения через `SshRunner.EncodeEnv`, base64)

@@ -271,7 +271,9 @@ public partial class SshTerminalViewModel : ObservableObject, IDisposable
     private void OnError(object? sender, ExceptionEventArgs e)
     {
         // Связь пропала (keepalive не прошёл, сеть, сервер) — это тоже конец сессии, а не просто строка в статусе.
-        if (_client is { IsConnected: false })
+        // Сервер оборвал связь: SSH.NET шлёт SshConnectionException, пока IsConnected ещё true, — иначе «Переподключить» не оживёт.
+        if (_client is { IsConnected: false }
+            || e.Exception is Renci.SshNet.Common.SshConnectionException or System.Net.Sockets.SocketException)
             Lost("связь потеряна: " + e.Exception.Message);
         else
             Application.Current?.Dispatcher.BeginInvoke(() => Status = "Ошибка: " + e.Exception.Message);
@@ -281,6 +283,7 @@ public partial class SshTerminalViewModel : ObservableObject, IDisposable
 
     private void Lost(string reason)
     {
+        reason = reason.TrimEnd('.', ' '); // текст исключения SSH.NET кончается точкой — без «..»
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             if (!Connected) return;

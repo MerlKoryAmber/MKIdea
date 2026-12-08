@@ -1,10 +1,9 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.RegularExpressions;
 using LinuxOps.Models;
-using LinuxOps.Services;
 using Renci.SshNet;
 
-namespace LinuxOps.Web.Services.Net;
+namespace LinuxOps.Services.Net;
 
 /// <summary>SSH к сетевому устройству: версия прошивки и снимок конфига (exec, иначе интерактив).</summary>
 public static class NetSsh
@@ -50,12 +49,10 @@ public static class NetSsh
         switch (vendor)
         {
             case "cisco":
-                // IOS / IOS XE заканчивают конфиг строкой «end»; NX-OS — нет, но там есть «version» и «hostname»/«switchname»
                 var lines = t.Split('\n').Select(l => l.TrimEnd()).ToList();
                 var hasEnd = lines.Any(l => l == "end");
                 var nx = lines.Any(l => l.StartsWith("!Command: show running-config", StringComparison.Ordinal));
                 if (!hasEnd && !nx) return "Конфигурация Cisco без строки «end» — ответ обрезан, не сохраняю.";
-                // низкий уровень привилегий может получить «урезанный» конфиг без hostname — это не полный конфиг
                 if (!lines.Any(l => l.StartsWith("hostname ", StringComparison.Ordinal) || l.StartsWith("switchname ", StringComparison.Ordinal)))
                     return "В конфигурации Cisco нет hostname — похоже, уровня привилегий не хватает для полного конфига.";
                 return null;
@@ -81,8 +78,6 @@ public static class NetSsh
         return client;
     }
 
-    // ---------- Cisco ----------
-
     private static NetFirmwareInfo ReadCiscoFirmware(SshClient client)
     {
         var text = Exec(client, "show version");
@@ -95,7 +90,6 @@ public static class NetSsh
 
     private static string ReadCiscoConfig(SshClient client, string? enablePassword)
     {
-        // exec: уровень 15 отдаёт конфиг сразу
         var r = Exec(client, "show running-config");
         if (r is not null && ConfigProblem("cisco", r) is null) return r;
 
@@ -110,11 +104,8 @@ public static class NetSsh
         return cli.Run("show running-config", TimeSpan.FromSeconds(120));
     }
 
-    // ---------- F5 ----------
-
     private static NetFirmwareInfo ReadF5Firmware(SshClient client)
     {
-        // оболочка учётки — bash (нужен «tmsh …») или tmsh (без префикса)
         var ver = Exec(client, "tmsh show sys version");
         var tmshShell = ver is null || !ver.Contains("Version", StringComparison.OrdinalIgnoreCase);
         if (tmshShell) ver = Exec(client, "show sys version");
@@ -129,11 +120,8 @@ public static class NetSsh
         return text ?? "";
     }
 
-    // ---------- Check Point ----------
-
     private static NetFirmwareInfo ReadCheckpointFirmware(SshClient client)
     {
-        // оболочка учётки — clish (команда как есть) или expert/bash (через clish -c)
         var text = Exec(client, "show version all");
         if (NetFirmware.ParseCheckpoint(text ?? "") is { } a) return a;
         text = Exec(client, "clish -c \"show version all\"");
@@ -148,9 +136,6 @@ public static class NetSsh
         return text ?? "";
     }
 
-    // ---------- общее ----------
-
-    /// <summary>Команда в exec-канале; null — канал не дал ответа (устройство не поддерживает exec или ошибка).</summary>
     private static string? Exec(SshClient client, string command)
     {
         try
@@ -181,7 +166,6 @@ public static class NetSsh
         public static Cli Open(SshClient client)
         {
             var cli = new Cli(client.CreateShellStream("vt100", 200, 50, 1600, 1000, 65536));
-            // баннер, потом приглашение: ждём, пока устройство замолчит на строке-приглашении
             var text = cli.ReadUntil(t => LastLine(t) is { } l && LooksLikePrompt(l), TimeSpan.FromSeconds(15));
             cli.Prompt = LastLine(text) ?? throw new InvalidOperationException("Не найдено приглашение устройства.");
             return cli;
@@ -240,7 +224,6 @@ public static class NetSsh
                 if (got)
                 {
                     lastData = DateTime.UtcNow;
-                    // постраничный вывод, если terminal length 0 не сработал
                     var tail = Clean(sb.ToString());
                     if (tail.TrimEnd().EndsWith("--More--", StringComparison.Ordinal) || tail.TrimEnd().EndsWith("---(more)---", StringComparison.Ordinal))
                     { _s.Write(" "); _s.Flush(); }
@@ -263,11 +246,9 @@ public static class NetSsh
             return l.Length == 0 ? null : l;
         }
 
-        /// <summary>Строка-приглашение: короткая, кончается на &gt; # % $ (F5: «…(tmos)#», Check Point: «gw&gt;», «[Expert@gw:0]#»).</summary>
         private static bool LooksLikePrompt(string line) =>
             line.Length is > 1 and < 200 && line[^1] is '>' or '#' or '%' or '$';
 
-        /// <summary>Вывод команды: без эха команды в начале и приглашения в конце.</summary>
         private string Body(string text, string command)
         {
             var lines = text.Split('\n').ToList();

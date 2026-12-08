@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LinuxOps.Models;
 using LinuxOps.Services;
+using LinuxOps.Services.Net;
 
 namespace LinuxOps.ViewModels;
 
@@ -103,7 +104,11 @@ public partial class ActionsViewModel : ObservableObject
         var planned = all.Where(a => !a.IsPowerShell).ToList();
         var psPlanned = all.Where(a => a.IsPowerShell).ToList();
         var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        var linux = hosts.Where(h => !h.IsNetwork).ToList();
+        var nets = hosts.Where(h => h.IsNetwork).ToList();
         var vcs = VCenters.Where(v => v.IsSelected).ToList();
+        var hasVersions = planned.Any(a => string.Equals(a.Id, VersionsCheck.ActionId, StringComparison.OrdinalIgnoreCase));
+        var otherBash = planned.Where(a => !string.Equals(a.Id, VersionsCheck.ActionId, StringComparison.OrdinalIgnoreCase)).ToList();
         if (all.Count == 0)
         {
             Results.Add(PlanRunner.MakeRow("INFO", "План пуст", "Отметьте хосты или vCenter слева и действия в каталоге.", "", true));
@@ -111,17 +116,19 @@ public partial class ActionsViewModel : ObservableObject
             return;
         }
 
-        if (planned.Count > 0 && hosts.Count == 0)
-            Results.Add(PlanRunner.MakeRow("INFO", "Bash-действия", "отметьте хосты Linux", string.Join(", ", planned.Select(a => a.Name)), true));
+        if (otherBash.Count > 0 && linux.Count == 0)
+            Results.Add(PlanRunner.MakeRow("INFO", "Bash-действия", "отметьте хосты Linux", string.Join(", ", otherBash.Select(a => a.Name)), true));
+        if (hasVersions && linux.Count == 0 && nets.Count == 0)
+            Results.Add(PlanRunner.MakeRow("INFO", "Версии ПО", "отметьте хосты Linux или сетевые устройства", "", true));
         if (psPlanned.Count > 0 && vcs.Count == 0)
             Results.Add(PlanRunner.MakeRow("INFO", "PowerShell-действия", "отметьте vCenter", string.Join(", ", psPlanned.Select(a => a.Name)), true));
         foreach (var vc in vcs)
         foreach (var ps in psPlanned)
             Results.Add(PlanRunner.MakeRow("INFO", $"{vc.Title} · {ps.Name}", "войдёт в запуск",
                 $"vCenter {vc.Server}. {ps.Description}", true));
-        if (planned.Count == 0) hosts.Clear();
+        if (planned.Count == 0) { linux.Clear(); nets.Clear(); }
 
-        foreach (var host in hosts)
+        foreach (var host in linux)
         {
             var distro = GuessDistro(host.DistroHint);
             foreach (var action in planned)
@@ -146,6 +153,26 @@ public partial class ActionsViewModel : ObservableObject
                 }
             }
         }
+
+        if (hasVersions)
+        {
+            var versionsAction = planned.First(a => string.Equals(a.Id, VersionsCheck.ActionId, StringComparison.OrdinalIgnoreCase));
+            foreach (var host in nets)
+                Results.Add(PlanRunner.MakeRow(
+                    "INFO",
+                    $"{host.Title} · {versionsAction.Name}",
+                    "прошивка и CVE",
+                    HostConfig.NetVendorLabel(host.NetVendor) + ". NVD не учитывает Jumbo Hotfix Check Point и инженерные сборки F5.",
+                    true));
+        }
+        foreach (var host in nets)
+        foreach (var action in otherBash)
+            Results.Add(PlanRunner.MakeRow(
+                "SKIP",
+                $"{host.Title} · {action.Name}",
+                "сетевое устройство — пропущено",
+                "Bash-действия (кроме «Версии ПО») — только для хостов Linux.",
+                true));
 
         SelectedResult = Results.FirstOrDefault();
     }
@@ -606,9 +633,17 @@ public partial class ActionsViewModel : ObservableObject
                 {
                     try
                     {
-                        using var ssh = SshRunner.Connect(host);
-                        var distro = ssh.DetectDistro();
-                        list.Add((host, true, distro.Id));
+                        if (host.IsNetwork)
+                        {
+                            NetSsh.ReadFirmware(host, host.NetVendor);
+                            list.Add((host, true, host.DistroHint));
+                        }
+                        else
+                        {
+                            using var ssh = SshRunner.Connect(host);
+                            var distro = ssh.DetectDistro();
+                            list.Add((host, true, distro.Id));
+                        }
                     }
                     catch
                     {
@@ -622,7 +657,7 @@ public partial class ActionsViewModel : ObservableObject
             foreach (var (host, ok, hint) in results)
             {
                 host.Status = ok ? "Online" : "Offline";
-                if (ok && !string.IsNullOrWhiteSpace(hint))
+                if (ok && !string.IsNullOrWhiteSpace(hint) && !HostConfig.DistroHintLocked(host.DistroHint))
                     host.DistroHint = hint;
             }
 
@@ -660,10 +695,10 @@ public partial class ActionsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task AddUser()
     {
-        var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        var hosts = Hosts.Where(h => h.IsSelected && !h.IsNetwork).ToList();
         if (hosts.Count == 0)
         {
-            Warn("Отметьте хост.");
+            Warn("Отметьте хост Linux (сетевые устройства не участвуют).");
             return;
         }
 
@@ -719,10 +754,10 @@ public partial class ActionsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task CloseAccess()
     {
-        var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        var hosts = Hosts.Where(h => h.IsSelected && !h.IsNetwork).ToList();
         if (hosts.Count == 0)
         {
-            Warn("Отметьте хост.");
+            Warn("Отметьте хост Linux (сетевые устройства не участвуют).");
             return;
         }
 
@@ -776,7 +811,7 @@ public partial class ActionsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task ChangeHostIp()
     {
-        var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        var hosts = Hosts.Where(h => h.IsSelected && !h.IsNetwork).ToList();
         if (hosts.Count != 1)
         {
             Warn("Отметьте ровно один хост Linux.");
@@ -882,7 +917,7 @@ public partial class ActionsViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task OpenBaseUsers()
     {
-        var dlg = new UserListWindow(Hosts.ToList(), _audits.Values.ToList()) { Owner = OwnerWin() };
+        var dlg = new UserListWindow(Hosts.Where(h => !h.IsNetwork).ToList(), _audits.Values.ToList()) { Owner = OwnerWin() };
         var apply = dlg.ShowDialog() == true ? dlg.ToApply : null;
         RefreshBaseUsers();
         if (apply is not { Count: > 0 }) return;
@@ -896,7 +931,7 @@ public partial class ActionsViewModel : ObservableObject
         var history = new List<HistoryEntry>();
         try
         {
-            var hosts = Hosts.Where(h => h.IsSelected).ToList();
+            var hosts = Hosts.Where(h => h.IsSelected && !h.IsNetwork).ToList();
             foreach (var request in apply)
                 await UserProvisioning.ApplyAsync(hosts, request, progress, _runCts.Token, pairTitle: true);
 
@@ -962,20 +997,24 @@ public partial class ActionsViewModel : ObservableObject
 
     private async Task RunAsync(bool apply)
     {
-        var hosts = Hosts.Where(h => h.IsSelected).ToList();
+        var selected = Hosts.Where(h => h.IsSelected).ToList();
+        var linux = selected.Where(h => !h.IsNetwork).ToList();
+        var nets = selected.Where(h => h.IsNetwork).ToList();
         var planned = ReadActions?.Invoke() ?? Array.Empty<ActionDefinition>();
         // Bash — по SSH на отмеченных хостах; PowerShell — против vCenter, хосты им не нужны.
         var actions = planned.Where(a => !a.IsPowerShell).ToList();
         var psActions = planned.Where(a => a.IsPowerShell).ToList();
+        var hasVersions = actions.Any(a => string.Equals(a.Id, VersionsCheck.ActionId, StringComparison.OrdinalIgnoreCase));
+        var linuxActions = actions.ToList();
         if (planned.Count == 0)
         {
             Warn("Отметьте действие.");
             return;
         }
 
-        if (actions.Count > 0 && hosts.Count == 0)
+        if (actions.Count > 0 && linux.Count == 0 && !(hasVersions && nets.Count > 0))
         {
-            Warn("Отметьте хост Linux слева — для Bash-действий.");
+            Warn("Отметьте хост Linux слева — для Bash-действий (сетевые — только «Версии ПО»).");
             return;
         }
 
@@ -1003,15 +1042,15 @@ public partial class ActionsViewModel : ObservableObject
                 return;
         }
 
-        if (apply && actions.Count > 0)
+        if (apply && linuxActions.Count > 0 && linux.Count > 0)
         {
-            var destructive = actions.Where(a => a.Destructive).ToList();
+            var destructive = linuxActions.Where(a => a.Destructive).ToList();
             if (destructive.Count > 0)
             {
-                var list = string.Join(", ", hosts.Select(h => string.IsNullOrWhiteSpace(h.Name) ? h.Host : h.Name));
+                var list = string.Join(", ", linux.Select(h => string.IsNullOrWhiteSpace(h.Name) ? h.Host : h.Name));
                 var msg = destructive.All(a => string.Equals(a.Id, "install-updates", StringComparison.OrdinalIgnoreCase))
-                    ? $"Установить обновления на {hosts.Count} хостах ({list})? Продолжить?"
-                    : $"Применить {string.Join(", ", destructive.Select(a => a.Name))} на {hosts.Count} хостах ({list})? Продолжить?";
+                    ? $"Установить обновления на {linux.Count} хостах ({list})? Продолжить?"
+                    : $"Применить {string.Join(", ", destructive.Select(a => a.Name))} на {linux.Count} хостах ({list})? Продолжить?";
                 if (!AppDialog.Confirm(OwnerWin(), msg))
                     return;
             }
@@ -1022,17 +1061,71 @@ public partial class ActionsViewModel : ObservableObject
         RunStatus = apply ? "применение…" : "dry-run…";
         IsRunning = true;
         _runCts = new CancellationTokenSource();
-        var progress = new Progress<PlanProgress>(ApplyProgress);
+        IProgress<PlanProgress> progress = new Progress<PlanProgress>(ApplyProgress);
 
         try
         {
             var canceled = false;
-            if (actions.Count > 0)
+            if (linuxActions.Count > 0 && linux.Count > 0)
             {
-                var result = await _runner.RunAsync(hosts, actions, apply, progress, _runCts.Token, psArgs);
+                var result = await _runner.RunAsync(linux, linuxActions, apply, progress, _runCts.Token, psArgs);
                 if (result.History.Count > 0)
                     HistoryStore.Append(result.History);
                 canceled = result.Canceled;
+            }
+
+            if (hasVersions && nets.Count > 0 && !canceled)
+            {
+                var versionsName = actions.First(a => string.Equals(a.Id, VersionsCheck.ActionId, StringComparison.OrdinalIgnoreCase)).Name;
+                var history = new List<HistoryEntry>();
+                // мы в потоке UI: ApplyProgress напрямую. Progress<T> отложил бы итог в очередь, и строку RUN
+                // успели бы пометить «прервано» при IsRunning = false, а итог лёг бы второй строкой мимо подсчёта OK.
+                foreach (var host in nets)
+                {
+                    _runCts.Token.ThrowIfCancellationRequested();
+                    var key = host.Title + " · " + versionsName;
+                    ApplyProgress(new PlanProgress
+                    {
+                        Status = key,
+                        Host = host,
+                        Row = PlanRunner.MakeRow("RUN", key, "прошивка…", "", true)
+                    });
+                    try
+                    {
+                        // ключи окна параметров — «id действия:ИМЯ»
+                        var cve = !psArgs.TryGetValue(VersionsCheck.ActionId + ":" + CveCheck.Param, out var cveOn) || ActionParam.IsYes(cveOn);
+                        var vr = await Task.Run(() => NetFirmwareCheck.Run(host, host.NetVendor, _runCts.Token, cve), _runCts.Token);
+                        var row = new ResultRow
+                        {
+                            Status = vr.BadCount + vr.WarnCount > 0 ? "WARN" : "OK",
+                            Title = key,
+                            Preview = vr.Summary,
+                            Detail = VersionsCheck.Format(host.Title, vr),
+                            IsOk = true,
+                            Versions = vr
+                        };
+                        ApplyProgress(new PlanProgress { Row = row, Host = host, HostStatus = "Online" });
+                        history.Add(new HistoryEntry
+                        {
+                            AtUtc = DateTime.UtcNow, Mode = apply ? "apply" : "dry-run",
+                            Host = host.Title, Action = versionsName, Status = row.Status,
+                            Preview = row.Preview, Detail = row.Detail
+                        });
+                    }
+                    catch (OperationCanceledException) { canceled = true; break; }
+                    catch (Exception ex)
+                    {
+                        var fail = PlanRunner.MakeRow("FAIL", key, ex.Message, ex.ToString(), false);
+                        ApplyProgress(new PlanProgress { Row = fail, Host = host, HostStatus = "Offline" });
+                        history.Add(new HistoryEntry
+                        {
+                            AtUtc = DateTime.UtcNow, Mode = apply ? "apply" : "dry-run",
+                            Host = host.Title, Action = versionsName, Status = "FAIL",
+                            Preview = ex.Message, Detail = ex.ToString()
+                        });
+                    }
+                }
+                if (history.Count > 0) HistoryStore.Append(history);
             }
 
             // vCenter — по очереди: у PowerShell-действий один движок, подключения к каждому держатся до закрытия.
@@ -1082,7 +1175,7 @@ public partial class ActionsViewModel : ObservableObject
         {
             if (p.HostStatus is not null)
                 p.Host.Status = p.HostStatus;
-            if (!string.IsNullOrWhiteSpace(p.DistroHint))
+            if (!string.IsNullOrWhiteSpace(p.DistroHint) && !HostConfig.DistroHintLocked(p.Host.DistroHint))
                 p.Host.DistroHint = p.DistroHint;
         }
 

@@ -1,3 +1,5 @@
+using LinuxOps.Services.Net;
+
 namespace LinuxOps.Web.Services;
 
 /// <summary>Расписание снимков конфигураций сетевых устройств.</summary>
@@ -83,9 +85,9 @@ public sealed class NetConfigCheck(WebStore store, HostLocks locks, AuditLog aud
                 {
                     var cfg = store.ForConnect(h);
                     var enable = store.SecretOf(h.Id, "enable");
-                    var body = await Task.Run(() => Net.NetSsh.ReadConfig(cfg, h.NetVendor, enable), ct);
-                    var norm = Net.NetConfigNorm.Normalize(h.NetVendor, body);
-                    var hash = Net.NetConfigNorm.Hash(norm);
+                    var body = await Task.Run(() => NetSsh.ReadConfig(cfg, h.NetVendor, enable), ct);
+                    var norm = NetConfigNorm.Normalize(h.NetVendor, body);
+                    var hash = NetConfigNorm.Hash(norm);
                     var snap = store.AddNetConfigIfChanged(h.Id, who, body, hash);
                     if (snap is null) same++;
                     else

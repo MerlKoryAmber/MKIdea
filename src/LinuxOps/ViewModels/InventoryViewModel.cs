@@ -70,5 +70,28 @@ public partial class InventoryViewModel : ObservableObject
         }
     }
 
+    [RelayCommand]
+    private void OpenNetConfig()
+    {
+        if (Selected is ItemNode { Item: HostConfig h } && h.IsNetwork)
+            HostDialogs.OpenNetConfig(OwnerWin(), h);
+        else
+            AppDialog.Info(OwnerWin(), "Выделите сетевое устройство.");
+    }
+
+    [RelayCommand]
+    private async Task SnapNetFolder()
+    {
+        if (Selected is FolderNode f)
+            await HostDialogs.SnapNetFolderAsync(OwnerWin(), Session, f.Folder);
+        else if (Selected is ItemNode { Item: HostConfig { IsNetwork: true } net })
+            await HostDialogs.SnapNetHostsAsync(OwnerWin(), [net], $"«{net.Title}»"); // на устройстве — только оно, папки может и не быть
+        else if (Selected is ItemNode { Item: HostConfig h } && !string.IsNullOrEmpty(h.FolderId)
+                 && Session.Folders.FirstOrDefault(x => x.Id == h.FolderId) is { } folder)
+            await HostDialogs.SnapNetFolderAsync(OwnerWin(), Session, folder);
+        else
+            AppDialog.Info(OwnerWin(), "Выделите сетевое устройство или папку (снимки — по всем сетевым устройствам в ней и во вложенных).");
+    }
+
     private Window OwnerWin() => Owner?.Invoke() ?? Application.Current.MainWindow!;
 }

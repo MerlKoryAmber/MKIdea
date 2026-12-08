@@ -196,7 +196,8 @@ public partial class SshFilesViewModel : ObservableObject, IDisposable
             });
             if (!ReferenceEquals(_host, host) || _sftp is null) return;
             _sftp.SetNames(users, groups);
-            host.DistroHint = distro.Id;
+            if (!HostConfig.DistroHintLocked(host.DistroHint))
+                host.DistroHint = distro.Id;
             _session.Persist();
             await Refresh();
         }

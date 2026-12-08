@@ -18,14 +18,24 @@ public sealed class AppSession
     /// <summary>Поменялось дерево (папки, перенос ресурса) — деревья на вкладках перестраиваются.</summary>
     public event Action? TreeChanged;
 
-    /// <summary>Ресурсы для действий (Actions): хосты Linux и vCenter. Хосты Windows сюда не входят.</summary>
+    /// <summary>Только Linux (без сетевых устройств) — Files, Actions-скрипты, пользователи, смена IP.</summary>
+    public IEnumerable<HostConfig> LinuxHosts => Hosts.Where(h => !h.IsNetwork);
+
+    /// <summary>Сетевые устройства (Cisco / F5 / Check Point).</summary>
+    public IEnumerable<HostConfig> NetworkHosts => Hosts.Where(h => h.IsNetwork);
+
+    /// <summary>Ресурсы для действий (Actions): хосты (включая сетевые — для «Версии ПО») и vCenter. Хосты Windows сюда не входят.</summary>
     public IEnumerable<IInventoryItem> Items => Hosts.Cast<IInventoryItem>().Concat(VCenters);
 
     /// <summary>Все ресурсы Inventory, вместе с хостами Windows (папки, Inventory, «Подключения»).</summary>
     public IEnumerable<IInventoryItem> AllItems => Items.Concat(WindowsHosts);
 
-    /// <summary>Хосты для вкладки «Подключения»: Linux (SSH) и Windows (RDP).</summary>
+    /// <summary>Хосты для вкладки «Подключения»: Linux + сетевые (SSH) и Windows (RDP).</summary>
     public IEnumerable<IInventoryItem> ConnectItems => Hosts.Cast<IInventoryItem>().Concat(WindowsHosts);
+
+    /// <summary>Сетевые хосты в папке и во вложенных.</summary>
+    public IEnumerable<HostConfig> NetworkHostsIn(HostFolder folder)
+        => NetworkHosts.Where(h => IsInside(h.FolderId, folder.Id));
 
     public void Reload()
     {

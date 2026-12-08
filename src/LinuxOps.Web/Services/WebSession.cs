@@ -1,6 +1,7 @@
 using System.Text;
 using LinuxOps.Models;
 using LinuxOps.Services;
+using LinuxOps.Services.Net;
 
 namespace LinuxOps.Web.Services;
 
@@ -799,7 +800,7 @@ public sealed partial class WebSession : IDisposable
                     .StartsWith(StoredHost.NetPrefix, StringComparison.OrdinalIgnoreCase)
                     ? (cfg.DistroHint ?? existing.Config.DistroHint)![StoredHost.NetPrefix.Length..]
                     : existing.NetVendor;
-                var info = await Task.Run(() => Net.NetSsh.ReadFirmware(test, vendor));
+                var info = await Task.Run(() => NetSsh.ReadFirmware(test, vendor));
                 _audit.Write(Who, "хост: проверка подключения", $"{test.Username}@{test.Host}:{test.Port} — OK, {info.Display}");
                 return (true, $"Подключено. {info.Display}");
             }

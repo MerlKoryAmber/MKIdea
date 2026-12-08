@@ -1,5 +1,5 @@
 using LinuxOps.Services;
-using LinuxOps.Web.Services.Net;
+using LinuxOps.Services.Net;
 using Xunit;
 
 namespace LinuxOps.Web.Tests;
@@ -79,6 +79,37 @@ public class NetFirmwareTests
         var d = NetConfigNorm.Diff(a, b);
         Assert.Contains(d, x => x.Kind == "-" && x.Text.Contains("Gi0/1"));
         Assert.Contains(d, x => x.Kind == "+" && x.Text.Contains("Gi0/2"));
+    }
+
+    [Fact]
+    public void FormatDiff_OnlyChangesWithContext()
+    {
+        var a = string.Join("\n", Enumerable.Range(1, 40).Select(i => $"line {i}"));
+        var b = a.Replace("line 20", "line 20 changed");
+        var text = NetConfigNorm.FormatDiff(NetConfigNorm.Diff(a, b));
+        Assert.StartsWith("Добавлено строк: 1, удалено: 1.", text);
+        Assert.Contains("- line 20\n", text.Replace("\r\n", "\n"));
+        Assert.Contains("+ line 20 changed", text);
+        Assert.Contains("  line 17", text);      // контекст
+        Assert.DoesNotContain("line 16\n", text.Replace("\r\n", "\n")); // дальше контекста — нет
+        Assert.Contains("…", text);
+        Assert.StartsWith("Различий нет", NetConfigNorm.FormatDiff(NetConfigNorm.Diff(a, a)));
+    }
+
+    [Fact]
+    public void FirmwareReport_NoPackagesNoContainers()
+    {
+        var r = new VersionReport { Host = "sw", PackageManager = "firmware", Os = { [""] = "Cisco IOS XE 17.9.4a" }, CveOff = true };
+        r.Items.Add(new VersionItem { Product = "cisco-ios-xe", Version = "17.9.4a", Path = "firmware", StateText = "прошивка", Severity = "ok" });
+        Assert.StartsWith("Прошивка: Cisco IOS XE 17.9.4a", r.UpdatesText);
+        Assert.Contains("CVE не сверялись", r.UpdatesText);
+        Assert.Equal("", r.ContainersText);
+        Assert.Contains("CVE не сверялись", r.Summary);
+        Assert.DoesNotContain("замечаний нет", r.Summary);
+        var text = VersionsCheck.Format("sw", r);
+        Assert.DoesNotContain("docker", text);
+        Assert.DoesNotContain("пометки безопасности", text);
+        Assert.Contains("show version по SSH", text);
     }
 
     [Fact]

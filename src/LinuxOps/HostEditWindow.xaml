@@ -10,6 +10,21 @@
       <RowDefinition Height="Auto"/>
     </Grid.RowDefinitions>
     <StackPanel>
+      <TextBlock Text="Тип" Margin="0,0,0,4"/>
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+        <RadioButton x:Name="KindLinux" Content="Linux" GroupName="kind" IsChecked="True" Margin="0,0,16,0" Checked="Kind_Changed"/>
+        <RadioButton x:Name="KindNet" Content="Сетевое устройство" GroupName="kind" Checked="Kind_Changed"/>
+      </StackPanel>
+      <StackPanel x:Name="VendorPanel" Visibility="Collapsed" Margin="0,0,0,10">
+        <TextBlock Text="Производитель" Margin="0,0,0,4"/>
+        <ComboBox x:Name="VendorBox" SelectedIndex="0" SelectionChanged="Vendor_Changed">
+          <ComboBoxItem Content="Cisco" Tag="cisco"/>
+          <ComboBoxItem Content="F5 BIG-IP" Tag="f5"/>
+          <ComboBoxItem Content="Check Point" Tag="checkpoint"/>
+        </ComboBox>
+        <TextBlock Text="Cisco IOS / IOS XE / NX-OS, F5 BIG-IP или Check Point Gaia. SSH-терминал, прошивка и снимки конфигов — без Actions и Files."
+                   FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+      </StackPanel>
       <TextBlock Text="Имя" Margin="0,0,0,4"/>
       <TextBox x:Name="NameBox" Margin="0,0,0,10"/>
       <TextBlock Text="Host / IP" Margin="0,0,0,4"/>
@@ -36,6 +51,12 @@
       </DockPanel>
       <TextBlock Text="Пароль (Password)" Margin="0,0,0,4"/>
       <PasswordBox x:Name="PassBox" Margin="0,0,0,10"/>
+      <StackPanel x:Name="EnablePanel" Visibility="Collapsed" Margin="0,0,0,10">
+        <TextBlock Text="Пароль enable (Cisco)" Margin="0,0,0,4"/>
+        <PasswordBox x:Name="EnableBox"/>
+        <TextBlock Text="Нужен, если учётка ниже уровня 15 — для снимка running-config. Хранится как остальные пароли (DPAPI)."
+                   FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
+      </StackPanel>
       <CheckBox x:Name="UseSudoBox" Content="Выполнять через sudo" IsChecked="True" Margin="0,0,0,10"/>
       <Button Content="Проверить подключение" HorizontalAlignment="Left" Style="{StaticResource Btn}" Click="Test_Click"/>
     </StackPanel>

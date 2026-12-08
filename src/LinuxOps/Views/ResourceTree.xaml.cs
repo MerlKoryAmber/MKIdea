@@ -96,7 +96,8 @@ public partial class ResourceTree : UserControl
             ? Enumerable.Empty<IInventoryItem>()
             : Scope switch
             {
-                "Linux" => _session.Hosts,
+                // Files — только Linux; сетевые устройства сюда не входят
+                "Linux" => _session.LinuxHosts,
                 "Actions" => _session.Items,
                 "Connect" => _session.ConnectItems,
                 _ => _session.AllItems

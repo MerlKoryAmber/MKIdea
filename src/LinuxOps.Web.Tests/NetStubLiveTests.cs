@@ -1,6 +1,6 @@
 using LinuxOps.Models;
 using LinuxOps.Services;
-using LinuxOps.Web.Services.Net;
+using LinuxOps.Services.Net;
 using Xunit;
 
 namespace LinuxOps.Web.Tests;

@@ -1,5 +1,6 @@
 using LinuxOps.Models;
 using LinuxOps.Services;
+using LinuxOps.Services.Net;
 
 namespace LinuxOps.Web.Services;
 
@@ -135,8 +136,12 @@ public sealed class FleetCheck(WebStore store, HostLocks locks, AuditLog audit, 
                 try
                 {
                     var cfg = store.ForConnect(h);
-                    var vr = await Task.Run(() => Net.NetFirmwareCheck.Run(cfg, h.NetVendor, ct), ct);
-                    store.SaveFleet(Net.NetFirmwareCheck.ToFleet(h, vr, who, vr.Os.GetValueOrDefault("") ?? ""));
+                    var vr = await Task.Run(() => NetFirmwareCheck.Run(cfg, h.NetVendor, ct), ct);
+                    var snap = FleetSnapshot.From(h, vr, who);
+                    var osLabel = vr.Os.GetValueOrDefault("") ?? "";
+                    if (osLabel.Length > 0)
+                        snap.Summary = snap.Summary.Length > 0 ? osLabel + " · " + snap.Summary : osLabel;
+                    store.SaveFleet(snap);
                     ok++;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)

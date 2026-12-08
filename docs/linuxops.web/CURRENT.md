@@ -1,6 +1,6 @@
 # LinuxOps Web — CURRENT
 
-**Версия:** 0.7.36 · ветка `feature/linuxops-web` · план — `docs/linuxops/PLAN-web.md` · независимая проверка (Cursor) — `docs/linuxops.web/PLAN-cursor-verify.md` · установка — [INSTALL.md](INSTALL.md) · обзор — [README.md](README.md) · руководства (PDF) — [guide/](guide/)
+**Версия:** 0.7.37 · ветка `feature/linuxops-web` · план — `docs/linuxops/PLAN-web.md` · независимая проверка (Cursor) — `docs/linuxops.web/PLAN-cursor-verify.md` · установка — [INSTALL.md](INSTALL.md) · обзор — [README.md](README.md) · руководства (PDF) — [guide/](guide/)
 
 ## Замечания на исправление (сбор с 23.11.2026, к 0.7.9)
 Пункты 1–5 сделаны в 0.7.9 (см. ниже). Создание ключа и ручная смена — 0.7.11, без расписания.
@@ -39,6 +39,9 @@
 - **Решения владельца 28.11.2026:** подтверждение опасных действий вторым фактором — не нужно; vCenter в дереве Inventory и свои действия PowerShell в вебе — не нужны. MK 2FA на боевом работает; курсор в RDP владелец проверил сам.
 - **PowerCLI к живому vCenter** не проверен — в лабе vCenter нет; проверено: модуль грузится, `Connect-VIServer` уходит в сеть. Kerberos (вход без пароля) — по желанию, не делали.
 - **API:** меняющие действия через API не запускаются ни в каком режиме (решение 16). Ф7 (настольный LinuxOps через сервис) — не делаем.
+
+## 0.7.37 — Net* в ядре (08.12.2026)
+- Общий код сетевых устройств (`NetSsh`, `NetFirmware`, `NetConfigNorm`, `NetFirmwareCheck`) перенесён в `LinuxOps.Core` (`LinuxOps.Services.Net`); у `HostConfig` — `IsNetwork` / `NetVendor` / `NetHint`. Поведение веба то же, кроме текстов прошивки в деталях Vulnerabilities: «Прошивка: … — прочитана по SSH» вместо строк про пакеты, без строки про docker, источник — «show version по SSH». Заглушка `tools/netstub` в консоли шлёт CRLF, как настоящие устройства (голый LF давал «лесенку» в терминале). Настольная — 0.3.65 (`TASK-cursor-desktop-network-devices.md`). Отчёт — `docs/agent_reports/linuxops-desktop-netdev/REPORT.md`.
 
 ## 0.7.36 — тип хоста «сетевое устройство» (08.12.2026)
 Решения владельца — `TASK-cursor-network-devices-0.7.36.md`. Сделал Cursor, доводка и проверка — Claude.

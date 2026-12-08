@@ -2,7 +2,7 @@ using System.Text;
 using LinuxOps.Models;
 using LinuxOps.Services;
 using LinuxOps.Web.Services.Auth;
-using LinuxOps.Web.Services.Net;
+using LinuxOps.Services.Net;
 
 namespace LinuxOps.Web.Services;
 

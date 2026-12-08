@@ -83,6 +83,53 @@ public static class SettingsWindow
             if (dlg.ShowDialog(window) == true) editor.Text = dlg.FileName;
         };
 
+        root.Children.Add(Title("Снимки конфигов сетевых устройств"));
+        var netPathRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var netBrowse = new Button { Content = "Обзор…", MinWidth = 90, Margin = new Thickness(8, 0, 0, 0) };
+        DockPanel.SetDock(netBrowse, Dock.Right);
+        var netPath = new TextBox
+        {
+            Text = string.IsNullOrWhiteSpace(DefaultsStore.NetConfigPath)
+                ? Path.Combine(DefaultsStore.AppDirectory, "netconfigs")
+                : DefaultsStore.NetConfigPath,
+            Height = 30
+        };
+        netPathRow.Children.Add(netBrowse);
+        netPathRow.Children.Add(netPath);
+        root.Children.Add(netPathRow);
+        var netHint = new TextBlock
+        {
+            Text = "Каждый снимок зашифрован DPAPI под вашей учёткой Windows. Пусто в настройках — папка netconfigs рядом с LinuxOps.defaults.json.",
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 10),
+            TextWrapping = TextWrapping.Wrap
+        };
+        netHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        root.Children.Add(netHint);
+        root.Children.Add(new TextBlock { Text = "Срок хранения (дней)", Margin = new Thickness(0, 0, 0, 4) });
+        var daysBox = new TextBox { Text = DefaultsStore.NetConfigRetentionDays.ToString(), Height = 30, Margin = new Thickness(0, 0, 0, 6) };
+        root.Children.Add(daysBox);
+        var daysHint = new TextBlock
+        {
+            Text = "По умолчанию 365. Последняя версия каждого устройства не удаляется. Чистка — при снятии снимка.",
+            FontSize = 11.5,
+            Margin = new Thickness(0, 0, 0, 18),
+            TextWrapping = TextWrapping.Wrap
+        };
+        daysHint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+        root.Children.Add(daysHint);
+        netBrowse.Click += (_, _) =>
+        {
+            using var dlg = new System.Windows.Forms.FolderBrowserDialog
+            {
+                Description = "Папка снимков конфигов сетевых устройств",
+                UseDescriptionForTitle = true,
+                SelectedPath = Directory.Exists(netPath.Text) ? netPath.Text : DefaultsStore.AppDirectory
+            };
+            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                netPath.Text = dlg.SelectedPath;
+        };
+
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var ok = new Button { Content = "Готово", MinWidth = 100, IsDefault = true };
         ok.SetResourceReference(FrameworkElement.StyleProperty, "BtnPrimary");
@@ -91,6 +138,11 @@ public static class SettingsWindow
         ok.Click += (_, _) =>
         {
             DefaultsStore.F4Editor = editor.Text;
+            var path = netPath.Text.Trim().TrimEnd('\\', '/');
+            var def = Path.Combine(DefaultsStore.AppDirectory, "netconfigs");
+            DefaultsStore.NetConfigPath = string.Equals(path, def, StringComparison.OrdinalIgnoreCase) ? "" : path;
+            if (!int.TryParse(daysBox.Text.Trim(), out var days) || days <= 0) days = 365;
+            DefaultsStore.NetConfigRetentionDays = days;
             window.DialogResult = true;
         };
         buttons.Children.Add(ok);

@@ -72,6 +72,11 @@ class NetStubServer(asyncssh.SSHServer):
         return False
 
 
+def _crlf(text: str) -> str:
+    """Интерактивная консоль настоящих устройств шлёт CRLF; голый LF даёт «лесенку» в терминале."""
+    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
 async def _read_line(process: asyncssh.SSHServerProcess, buf: list[str]) -> str | None:
     """Читать до \\n / \\r; поддержка простой редакции Backspace."""
     while True:
@@ -87,7 +92,7 @@ async def _read_line(process: asyncssh.SSHServerProcess, buf: list[str]) -> str 
         for c in ch:
             code = ord(c)
             if code == 3:  # Ctrl-C
-                process.stdout.write("^C\n")
+                process.stdout.write("^C\r\n")
                 buf.clear()
                 return ""
             if code == 4:  # Ctrl-D
@@ -100,7 +105,7 @@ async def _read_line(process: asyncssh.SSHServerProcess, buf: list[str]) -> str 
                     process.stdout.write("\b \b")
                 continue
             if c in ("\r", "\n"):
-                process.stdout.write("\n")
+                process.stdout.write("\r\n")
                 line = "".join(buf)
                 buf.clear()
                 return line
@@ -132,20 +137,20 @@ async def handle_session(
         return
 
     # Интерактивная оболочка
-    process.stdout.write(device.banner())
+    process.stdout.write(_crlf(device.banner()))
     buf: list[str] = []
     while True:
-        process.stdout.write(device.prompt())
+        process.stdout.write(_crlf(device.prompt()))
         line = await _read_line(process, buf)
         if line is None:
             break
         try:
             out, done = device.handle(line)
         except Exception as exc:  # noqa: BLE001
-            process.stdout.write(f"% internal error: {exc}\n")
+            process.stdout.write(f"% internal error: {exc}\r\n")
             continue
         if out:
-            process.stdout.write(out if out.endswith("\n") or out == "" else out + "\n")
+            process.stdout.write(_crlf(out if out.endswith("\n") else out + "\n"))
         if done:
             break
     process.exit(0)

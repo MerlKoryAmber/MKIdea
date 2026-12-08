@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace LinuxOps.Web.Services.Net;
+namespace LinuxOps.Services.Net;
 
 /// <summary>Нормализация конфига перед сравнением: убрать строки, меняющиеся без правки.</summary>
 public static class NetConfigNorm
@@ -20,7 +20,6 @@ public static class NetConfigNorm
             if (vendor == "checkpoint" && DropCheckpoint(line)) continue;
             kept.Add(line.TrimEnd());
         }
-        // хвостовые пустые
         while (kept.Count > 0 && kept[^1].Length == 0) kept.RemoveAt(kept.Count - 1);
         return string.Join('\n', kept) + (kept.Count > 0 ? "\n" : "");
     }
@@ -43,7 +42,6 @@ public static class NetConfigNorm
 
     private static bool DropF5(string line)
     {
-        // служебные метки времени / checksum в tmsh list
         if (Regex.IsMatch(line, @"^\s*#\s*(Configuration|Generated|Synced|Last)", RegexOptions.IgnoreCase)) return true;
         if (Regex.IsMatch(line, @"^\s*cli admin-partitions\b", RegexOptions.IgnoreCase)) return true;
         return false;
@@ -62,7 +60,6 @@ public static class NetConfigNorm
     {
         var a = left.Replace("\r\n", "\n").Split('\n');
         var b = right.Replace("\r\n", "\n").Split('\n');
-        // LCS на ограниченных размерах; иначе простой построчный
         if (a.Length * b.Length > 2_000_000) return CoarseDiff(a, b);
         var n = a.Length; var m = b.Length;
         var dp = new int[n + 1, m + 1];
@@ -80,6 +77,36 @@ public static class NetConfigNorm
         while (x < n) { result.Add(("-", a[x])); x++; }
         while (y < m) { result.Add(("+", b[y])); y++; }
         return result;
+    }
+
+    /// <summary>
+    /// Текст сравнения для человека: сводка и только изменённые строки с <paramref name="context"/> строками вокруг;
+    /// пропущенные куски — «…». Весь конфиг с одной «+» в середине никто не прочтёт.
+    /// </summary>
+    public static string FormatDiff(List<(string Kind, string Text)> diff, int context = 3)
+    {
+        var plus = diff.Count(d => d.Kind == "+");
+        var minus = diff.Count(d => d.Kind == "-");
+        if (plus == 0 && minus == 0) return "Различий нет (строки с датой и счётчиками не учитываются).";
+        var show = new bool[diff.Count];
+        for (var i = 0; i < diff.Count; i++)
+        {
+            if (diff[i].Kind == "=") continue;
+            for (var k = Math.Max(0, i - context); k <= Math.Min(diff.Count - 1, i + context); k++) show[k] = true;
+        }
+        var sb = new StringBuilder();
+        sb.Append("Добавлено строк: ").Append(plus).Append(", удалено: ").Append(minus).AppendLine(".").AppendLine();
+        var skipped = false;
+        for (var i = 0; i < diff.Count; i++)
+        {
+            if (!show[i]) { skipped = true; continue; }
+            if (skipped && sb.Length > 0) sb.AppendLine("  …");
+            skipped = false;
+            var prefix = diff[i].Kind switch { "+" => "+ ", "-" => "- ", _ => "  " };
+            sb.Append(prefix).AppendLine(diff[i].Text);
+        }
+        if (skipped) sb.AppendLine("  …");
+        return sb.ToString();
     }
 
     private static List<(string, string)> CoarseDiff(string[] a, string[] b)

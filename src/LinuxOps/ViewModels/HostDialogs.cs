@@ -1,5 +1,6 @@
 using System.Windows;
 using LinuxOps.Models;
+using LinuxOps.Services.Net;
 
 namespace LinuxOps.ViewModels;
 
@@ -55,6 +56,8 @@ internal static class HostDialogs
                 if (dlg.ShowDialog() != true) return false;
                 var idx = session.Hosts.IndexOf(host);
                 if (idx >= 0) session.Hosts[idx] = dlg.Result;
+                // снимки конфигов лежат в папке по имени/адресу/порту — переименовали хост, история едет за ним
+                if (host.IsNetwork && dlg.Result.IsNetwork) NetConfigStore.MoveHost(host, dlg.Result);
                 break;
             }
             case VCenterProfile vc:
@@ -88,12 +91,13 @@ internal static class HostDialogs
                     Auth = host.Auth,
                     PrivateKeyPath = host.PrivateKeyPath,
                     Password = host.Password,
+                    EnablePassword = host.EnablePassword,
                     UseSudo = host.UseSudo,
                     DistroHint = host.DistroHint,
                     IsSelected = true,
                     FolderId = host.FolderId
                 };
-                var dlg = new HostEditWindow(copy) { Owner = owner, Title = "Дублировать хост" };
+                var dlg = new HostEditWindow(copy) { Owner = owner, Title = host.IsNetwork ? "Дублировать сетевое устройство" : "Дублировать хост" };
                 if (dlg.ShowDialog() != true) return false;
                 dlg.Result.IsSelected = true;
                 session.Hosts.Add(dlg.Result);
@@ -146,11 +150,66 @@ internal static class HostDialogs
     {
         if (!AppDialog.Confirm(owner, $"Удалить {item.Display}?"))
             return false;
-        if (item is HostConfig h) session.Hosts.Remove(h);
+        if (item is HostConfig h)
+        {
+            if (h.IsNetwork && NetConfigStore.List(h).Count > 0)
+            {
+                if (AppDialog.Confirm(owner, "Удалить также снимки конфигурации этого устройства с диска?", "Снимки конфигов"))
+                    NetConfigStore.DeleteHost(h);
+            }
+            session.Hosts.Remove(h);
+        }
         else if (item is VCenterProfile v) session.VCenters.Remove(v);
         else if (item is WindowsHost w) session.WindowsHosts.Remove(w);
         session.Persist();
         return true;
+    }
+
+    public static void OpenNetConfig(Window owner, HostConfig host)
+    {
+        if (!host.IsNetwork)
+        {
+            AppDialog.Info(owner, "Конфигурация — только для сетевых устройств.");
+            return;
+        }
+        new NetConfigWindow(host) { Owner = owner }.ShowDialog();
+    }
+
+    public static async Task SnapNetFolderAsync(Window owner, AppSession session, HostFolder folder)
+    {
+        var hosts = session.NetworkHostsIn(folder).ToList();
+        if (hosts.Count == 0)
+        {
+            AppDialog.Info(owner, "В этой папке (и вложенных) нет сетевых устройств.");
+            return;
+        }
+        await SnapNetHostsAsync(owner, hosts, $"в «{folder.Name}»");
+    }
+
+    public static async Task SnapNetHostsAsync(Window owner, IReadOnlyList<HostConfig> hosts, string where)
+    {
+        var neu = 0; var same = 0; var fail = 0;
+        string? lastError = null;
+        foreach (var h in hosts)
+        {
+            try
+            {
+                var body = await Task.Run(() => NetSsh.ReadConfig(h, h.NetVendor, h.EnablePassword));
+                var (ok, text, snap) = NetConfigStore.Snap(h, body);
+                if (!ok) { fail++; lastError = $"{h.Title}: {text}"; }
+                else if (snap is null) same++;
+                else neu++;
+            }
+            catch (Exception ex)
+            {
+                fail++;
+                lastError = $"{h.Title}: {ex.Message}";
+                try { NetConfigStore.SetLastError(h, ex.Message); } catch { /* диск — не повод терять итог */ }
+            }
+        }
+        var msg = $"Снимки {where}: новых {neu}, без изменений {same}, ошибок {fail}.";
+        if (lastError is not null) msg += (fail > 1 ? "\n\nПоследняя ошибка — " : "\n\n") + lastError;
+        AppDialog.Info(owner, msg, "Снять конфиги");
     }
 
     public static bool TryAddFolder(Window owner, AppSession session, string? parentId)

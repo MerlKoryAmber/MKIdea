@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace LinuxOps.Web.Services.Net;
+namespace LinuxOps.Services.Net;
 
 /// <summary>Разобранная версия прошивки сетевого устройства.</summary>
 public sealed class NetFirmwareInfo

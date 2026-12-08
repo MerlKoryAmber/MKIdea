@@ -85,6 +85,8 @@ public partial class SshTerminalView : UserControl
             ? Visibility.Visible
             : Visibility.Collapsed;
         ReconnectBtn.IsEnabled = _vm is { Connected: false };
+        // у сетевого устройства нет SFTP — в SSH Files его нет
+        FilesBtn.Visibility = _vm?.SelectedHost is { IsNetwork: true } ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void OnOutput()

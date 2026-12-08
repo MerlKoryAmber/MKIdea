@@ -14,6 +14,8 @@ public static class DefaultsStore
         WriteIndented = true
     };
 
+    public static string AppDirectory => GetAppDirectory();
+
     public static string DefaultsPath { get; } = Path.Combine(GetAppDirectory(), "LinuxOps.defaults.json");
 
     /// <summary>
@@ -58,7 +60,11 @@ public static class DefaultsStore
 
         ExpandPaths(loaded);
         foreach (var h in loaded.Hosts)
+        {
             h.Password = Unprotect(h.Password);
+            h.EnablePassword = Unprotect(h.EnablePassword);
+        }
+        if (loaded.NetConfigRetentionDays <= 0) loaded.NetConfigRetentionDays = 365;
         return loaded;
     }
 
@@ -143,6 +149,33 @@ public static class DefaultsStore
         }
     }
 
+    /// <summary>Папка снимков конфигов сетевых устройств. Пусто в файле — рядом с настройками\netconfigs.</summary>
+    public static string NetConfigPath
+    {
+        get => Load().NetConfigPath?.Trim() ?? "";
+        set
+        {
+            var defaults = Load();
+            defaults.NetConfigPath = (value ?? "").Trim().TrimEnd('\\', '/');
+            Write(defaults);
+        }
+    }
+
+    public static int NetConfigRetentionDays
+    {
+        get
+        {
+            var d = Load().NetConfigRetentionDays;
+            return d > 0 ? d : 365;
+        }
+        set
+        {
+            var defaults = Load();
+            defaults.NetConfigRetentionDays = value > 0 ? value : 365;
+            Write(defaults);
+        }
+    }
+
     public static void SaveSelectedActions(IEnumerable<string> actionIds)
     {
         var defaults = Load();
@@ -196,7 +229,8 @@ public static class DefaultsStore
         Auth = string.IsNullOrWhiteSpace(h.Auth) ? "Key" : h.Auth,
         PrivateKeyPath = CollapseUserProfile(h.PrivateKeyPath),
         Password = Protect(h.Password),
-        UseSudo = h.UseSudo,
+        EnablePassword = Protect(h.EnablePassword),
+        UseSudo = h.IsNetwork ? false : h.UseSudo,
         DistroHint = h.DistroHint,
         IsSelected = h.IsSelected,
         FolderId = h.FolderId

@@ -52,6 +52,7 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     public string SourceText => Path switch
     {
         "tag" => "тег образа",
+        "firmware" => "show version по SSH",
         var p when p.StartsWith("env:", StringComparison.Ordinal) => $"переменная образа {p[4..]}",
         _ => Package.Length > 0 ? $"пакет {Package} {PackageVersion}".TrimEnd() : $"файл {Path}"
     };
@@ -121,6 +122,8 @@ public sealed class VersionReport
 {
     public string Host { get; set; } = "";
     public string PackageManager { get; set; } = "";
+    /// <summary>Отчёт по прошивке сетевого устройства (NetFirmwareCheck): ни пакетов, ни контейнеров.</summary>
+    public bool IsFirmware => PackageManager == "firmware";
     /// <summary>Дистрибутив публикует пометки безопасности (apt — по репозиторию -security, dnf/yum — updateinfo).</summary>
     public bool SecurityInfo { get; set; }
     /// <summary>Обновления пакетов не проверены (нет сети до репозитория и т. п.).</summary>
@@ -180,6 +183,7 @@ public sealed class VersionReport
             if (nowProducts > 0) parts.Add($"CVE закрыть сейчас: {CveNowCount} (продуктов: {nowProducts})");
             if (BadCount > 0) parts.Add($"внимание: {BadCount}");
             else if (WarnCount > 0) parts.Add($"обновлений: {WarnCount}");
+            else if (IsFirmware && CveOff) parts.Add("CVE не сверялись"); // у прошивки, кроме CVE, проверять нечего
             else parts.Add("замечаний нет");
             return string.Join(" · ", parts);
         }
@@ -189,6 +193,7 @@ public sealed class VersionReport
     {
         get
         {
+            if (IsFirmware) return ""; // у сетевого устройства контейнеров не бывает
             var sb = new StringBuilder();
             if (Containers.Count == 0 && ContainerErrors.Count == 0)
                 sb.Append("Контейнеров не найдено (docker / podman).");
@@ -217,6 +222,9 @@ public sealed class VersionReport
     {
         get
         {
+            if (IsFirmware)
+                return $"Прошивка: {(Os.TryGetValue("", out var fw) && fw.Length > 0 ? fw : "не определена")} — прочитана по SSH; обновления пакетов к устройству не относятся."
+                       + (CveOff ? " CVE не сверялись: галка снята." : "");
             var tunnel = TunnelNote.Length > 0 ? $"Туннель через {RunPlace.Here} не поднят: {TunnelNote}. " : "";
             if (UpdatePath == "tunnel" && TunnelConnections == 0)
                 return $"Через {RunPlace.Here} соединений не было — менеджер пакетов ответил по своим спискам ({PackageManagerText}{Lists}).";
@@ -686,7 +694,7 @@ public static class VersionsCheck
             sb.AppendLine();
         }
         if (r.Items.Count == 0) sb.AppendLine("Ничего из списка не найдено.").AppendLine();
-        sb.AppendLine(r.ContainersText);
+        if (r.ContainersText.Length > 0) sb.AppendLine(r.ContainersText);
         return sb.ToString();
     }
 }
