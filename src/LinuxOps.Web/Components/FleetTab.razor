@@ -40,7 +40,7 @@
                                 }
                             </tr>
                         }
-                        @if (_fleet.Count == 0) { <tr><td colspan="6" class="muted">Хостов Linux нет.</td></tr> }
+                        @if (_fleet.Count == 0) { <tr><td colspan="6" class="muted">Хостов Linux / сетевых устройств нет.</td></tr> }
                     </tbody>
                 </table>
             </div>
@@ -98,9 +98,9 @@
 
     private void Reload()
     {
-        // только видимые пользователю хосты Linux; не проверявшиеся — тоже, внизу
+        // видимые хосты Linux и сетевые устройства; не проверявшиеся — тоже, внизу
         var snaps = Store.LoadFleet().ToDictionary(x => x.HostId);
-        _fleet = S.LinuxHosts.Where(h => S.CanOn(Perm.FleetView, h))
+        _fleet = S.FleetHosts.Where(h => S.CanOn(Perm.FleetView, h))
             .Select(h => snaps.TryGetValue(h.Id, out var x) ? x : new FleetSnapshot { HostId = h.Id, Host = h.Config.Title })
             .OrderByDescending(x => x.Urgent).ThenByDescending(x => x.Security).ThenByDescending(x => x.At != default).ThenBy(x => x.Host, StringComparer.CurrentCultureIgnoreCase)
             .ToList();

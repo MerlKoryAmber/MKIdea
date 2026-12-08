@@ -175,7 +175,7 @@ public sealed class KeyRotate(WebStore store, HostLocks locks, AuditLog audit, I
     private List<StoredHost> ServerHosts()
     {
         var ids = store.HostsWithSecret(WebStore.ServiceKeyKind);
-        return store.LoadHosts().Where(h => !h.IsWindows && (ids.Contains(h.Id) || SshKeyPlace.IsServerKey(h.KeyName))).ToList();
+        return store.LoadHosts().Where(h => !h.IsWindows && !h.IsNetwork && (ids.Contains(h.Id) || SshKeyPlace.IsServerKey(h.KeyName))).ToList();
     }
 
     private void Stamp(StoredHost h) => store.PutSetting("keyat:" + h.Id, DateTime.UtcNow.ToString("o"));

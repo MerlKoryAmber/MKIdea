@@ -28,6 +28,7 @@ public static class Perm
     public const string SessionsWatch = "sessions.watch"; // смотреть чужой идущий сеанс вживую (только просмотр)
     public const string SessionsClose = "sessions.close"; // закрыть чужой идущий сеанс
     public const string Browser = "browser";              // браузер: веб-страницы из белого списка; к хостам не привязан — действует из любого назначения
+    public const string NetConfig = "net.config";         // конфиги сетевых устройств: смотреть, сравнивать, скачивать, снимать (по папкам/хостам)
 
     public static readonly (string Id, string Text)[] All =
     {
@@ -47,6 +48,7 @@ public static class Perm
         (RdpPoolUser, "RDP: пул пользователей (доменная учётка, пароль по сроку)"),
         (FilesRead, "Файлы: смотреть и скачивать"),
         (FilesWrite, "Файлы: загружать, удалять, переименовывать"),
+        (NetConfig, "Конфиги сетевых устройств: смотреть, сравнивать, скачивать, снимать"),
         (AuditView, "Журнал аудита и записи сеансов (только назначение на «всё»)"),
         (Settings, "Настройки: вход, роли, назначения (только назначение на «всё»)"),
         (SessionsWatch, "Сеансы: смотреть идущие вживую (только назначение на «всё»)"),
@@ -74,7 +76,7 @@ public static class Perm
         Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
-        FilesRead => "файлы: чтение", FilesWrite => "файлы: запись",
+        FilesRead => "файлы: чтение", FilesWrite => "файлы: запись", NetConfig => "конфиги устройств",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",
         SessionsWatch => "сеансы: смотреть", SessionsClose => "сеансы: закрывать", Browser => "браузер", _ => id
     };

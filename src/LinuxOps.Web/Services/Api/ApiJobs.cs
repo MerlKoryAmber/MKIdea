@@ -94,7 +94,7 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
         var hosts = new List<StoredHost>();
         foreach (var id in hostIds)
         {
-            var h = all.FirstOrDefault(x => x.Id == id && !x.IsWindows);
+            var h = all.FirstOrDefault(x => x.Id == id && !x.IsWindows && !x.IsNetwork);
             // хост, которого учётка не видит, — «нет такого», как и несуществующий
             if (h is null || !Access.CanOn(user, Perm.HostsView, h, folders)) return new(404, "host_not_found", $"Нет хоста {id}.");
             if (!Access.CanOn(user, Perm.RunCheck, h, folders))

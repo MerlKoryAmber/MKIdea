@@ -267,6 +267,15 @@ public static class VersionsCheck
         "node" => "Node.js",
         "java" => "Java",
         "python" => "Python",
+        "cisco-ios" => "Cisco IOS",
+        "cisco-ios-xe" => "Cisco IOS XE",
+        "cisco-nx-os" => "Cisco NX-OS",
+        "f5-big-ip-ltm" => "F5 BIG-IP LTM",
+        "f5-big-ip-asm" => "F5 BIG-IP ASM",
+        "f5-big-ip-apm" => "F5 BIG-IP APM",
+        "f5-big-ip-afm" => "F5 BIG-IP AFM",
+        "f5-big-ip-gtm" => "F5 BIG-IP GTM",
+        "checkpoint-gaia" => "Check Point Gaia",
         _ => p
     };
 

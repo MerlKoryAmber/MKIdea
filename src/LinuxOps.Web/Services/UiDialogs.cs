@@ -22,13 +22,15 @@ public sealed class UiDialog
     public TaskCompletionSource<object?> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
 
-/// <summary>Итог окна «Хост»: пароль / ключ — null не менять, "" убрать.</summary>
+/// <summary>Итог окна «Хост»: пароль / ключ / enable — null не менять, "" убрать.</summary>
 public sealed class HostEdit
 {
     public required HostConfig Config { get; init; }
     public string? Password { get; init; }
     public string? Key { get; init; }
     public string? KeyName { get; init; }
+    /// <summary>Cisco enable; null — не менять, "" — убрать.</summary>
+    public string? Enable { get; init; }
 }
 
 /// <summary>Итог окна «Папка»: имя; для админа — ещё правила делегатов (null — не менять).</summary>

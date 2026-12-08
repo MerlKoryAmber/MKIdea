@@ -2,10 +2,11 @@
     <section class="surface">
         <div class="surface-header">
             <div class="section-title">Inventory · хосты и vCenter</div>
-            <div class="muted small" style="margin:2px 0 8px">Хосты Linux (SSH) и Windows (RDP) по папкам. Правая кнопка — меню.</div>
+            <div class="muted small" style="margin:2px 0 8px">Хосты Linux (SSH), Windows (RDP) и сетевые устройства по папкам. Правая кнопка — меню.</div>
             <div class="wrap">
                 <button class="btn" style="min-width:110px" title="Новый хост — в выделенную папку" @onclick="AddHost" disabled="@(!CanAddHost)">+ Хост Linux</button>
                 <button class="btn" style="min-width:120px" title="Хост Windows (RDP) — в выделенную папку" @onclick="AddWinHost" disabled="@(!CanAddHost)">+ Хост Windows</button>
+                <button class="btn" style="min-width:140px" title="Коммутатор / балансировщик / шлюз (SSH)" @onclick="AddNetHost" disabled="@(!CanAddHost)">+ Сетевое устройство</button>
                 <button class="btn" style="min-width:96px" disabled title="Профили vCenter в вебе пока нет: PowerCLI — во вкладке PowerShell (Connect-VIServer)">+ vCenter</button>
                 <button class="btn" style="min-width:90px;margin-right:16px" title="Новая папка — внутри выделенной" @onclick="AddFolder" disabled="@(!CanAddFolder)">+ Папка</button>
                 <button class="btn" style="min-width:96px" title="Хост — правка, папка — переименовать (или двойной щелчок)" @onclick="Edit" disabled="@(!CanEdit(_sel))">Изменить</button>
@@ -26,15 +27,22 @@
     <div class="ctx-overlay" @onclick="() => _menu = null" @oncontextmenu="() => _menu = null" @oncontextmenu:preventDefault="true"></div>
     <div class="ctx-menu" style="left:min(@Px(m.X)px, calc(100vw - 210px));top:min(@Px(m.Y)px, calc(100vh - 262px))">
         <button @onclick="() => Do(Edit)" disabled="@(!CanEdit(m.Item))">@(m.Item is HostFolder ? "Переименовать" : "Изменить")</button>
-        @if (m.Item is StoredHost)
+        @if (m.Item is StoredHost mh)
         {
             <button @onclick="() => Do(Duplicate)" disabled="@(!CanAddHost)">Дублировать</button>
+            @if (mh.IsNetwork)
+            {
+                <button @onclick="() => Do(OpenNetConfig)" disabled="@(!S.CanOn(Perm.NetConfig, mh))" title="@(S.CanOn(Perm.NetConfig, mh) ? "" : "Нужно право «Конфиги сетевых устройств»")">Конфигурация…</button>
+                <button @onclick="() => Do(SnapNet)" disabled="@(!S.CanOn(Perm.NetConfig, mh))">Снять конфиг сейчас</button>
+            }
         }
         else
         {
             <button @onclick="() => Do(AddHost)" disabled="@(!CanAddHost)">+ Хост Linux сюда</button>
             <button @onclick="() => Do(AddWinHost)" disabled="@(!CanAddHost)">+ Хост Windows сюда</button>
+            <button @onclick="() => Do(AddNetHost)" disabled="@(!CanAddHost)">+ Сетевое устройство сюда</button>
             <button @onclick="() => Do(AddFolder)" disabled="@(!CanAddFolder)">+ Папка внутри</button>
+            <button @onclick="() => Do(SnapNetFolder)" disabled="@(!S.Can(Perm.NetConfig))" title="Снимки конфигов сетевых устройств в этой папке">Снять конфиги сейчас</button>
         }
         <button @onclick="() => Do(OpenMove)" disabled="@(!AdminInv || !CanDelete(m.Item))" title="@(AdminInv ? "" : "Только администратор")">@MoveText(m.Item)</button>
         <hr />
@@ -60,6 +68,10 @@
 {
     <CredsPanel S="S" Start="_sel" OnClose="() => _creds = false" />
 }
+@if (_netCfg is { } nc)
+{
+    <NetConfigPanel S="S" Host="nc" OnClose="() => _netCfg = null" />
+}
 
 @code {
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
@@ -67,6 +79,7 @@
     private object? _sel;
     private (object Item, double X, double Y)? _menu;
     private object? _access;
+    private StoredHost? _netCfg;
     private bool _import, _creds;
 
     // пункты меню работают с выделенным (_sel) — правый щелчок выделяет то, на чём меню открыто
@@ -117,6 +130,25 @@
 
     private void OpenAccess() { if (S.Can(Perm.Settings)) _access = _sel; }
 
+    private void OpenNetConfig()
+    {
+        if (_sel is StoredHost h && h.IsNetwork && S.CanOn(Perm.NetConfig, h)) _netCfg = h;
+    }
+
+    private async Task SnapNet()
+    {
+        if (_sel is not StoredHost h || !h.IsNetwork) return;
+        var (ok, text, _) = await S.SnapNetConfigAsync(h);
+        S.ShowNotice(ok ? text : "Ошибка: " + text);
+    }
+
+    private async Task SnapNetFolder()
+    {
+        if (_sel is not HostFolder f) return;
+        var text = await S.SnapNetConfigsInFolderAsync(f.Id);
+        S.ShowNotice(text);
+    }
+
     /// <summary>Полный Inventory админа (удаление хостов, перемещение, импорт, перетаскивание).</summary>
     private bool AdminInv => S.Can(Perm.HostsEdit);
     private bool HasInv => S.CanInventoryTab;
@@ -156,6 +188,7 @@
 
     private Task AddHost() => EditHost(new StoredHost { Config = new HostConfig { FolderId = TargetFolder, IsSelected = false } }, true);
     private Task AddWinHost() => EditHost(new StoredHost { Config = new HostConfig { FolderId = TargetFolder, IsSelected = false, Port = 3389, Username = "", DistroHint = StoredHost.WindowsHint } }, true);
+    private Task AddNetHost() => EditHost(new StoredHost { Config = new HostConfig { FolderId = TargetFolder, IsSelected = false, Port = 22, Username = "admin", DistroHint = StoredHost.NetHint("cisco"), UseSudo = false } }, true);
 
     private async Task Duplicate()
     {
@@ -175,12 +208,13 @@
 
     private async Task EditHost(StoredHost h, bool isNew)
     {
-        var d = h.IsWindows ? new UiDialog { Kind = "winhost", Title = "Хост Windows", Host = h } : new UiDialog { Kind = "host", Title = "Хост", Host = h };
+        var d = h.IsWindows ? new UiDialog { Kind = "winhost", Title = "Хост Windows", Host = h }
+            : new UiDialog { Kind = "host", Title = h.IsNetwork || (h.Config.DistroHint ?? "").StartsWith(StoredHost.NetPrefix, StringComparison.OrdinalIgnoreCase) ? "Сетевое устройство" : "Хост", Host = h };
         if (await S.Dialogs.Show(d) is not HostEdit e) return;
         var c = h.Config;
         c.Name = e.Config.Name; c.Host = e.Config.Host; c.Port = e.Config.Port; c.Username = e.Config.Username;
-        c.Auth = e.Config.Auth; c.UseSudo = e.Config.UseSudo;
-        S.SaveHost(h, e.Password, e.Key, e.KeyName);
+        c.Auth = e.Config.Auth; c.UseSudo = e.Config.UseSudo; c.DistroHint = e.Config.DistroHint;
+        S.SaveHost(h, e.Password, e.Key, e.KeyName, e.Enable);
         _sel = h;
     }
 
@@ -194,6 +228,7 @@
             values["dns"] = "";
             values["kind_linux"] = "0";
             values["kind_windows"] = "0";
+            values["kind_network"] = "0";
         }
         if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Новая папка", Folder = f, Values = values }) is not FolderEdit edit) return;
         f.Name = edit.Name;
@@ -223,8 +258,9 @@
                     values["dns"] = own is null ? "" : string.Join("\n", own.DnsSuffixes);
                     values["kind_linux"] = own is null || own.Kinds.Contains(FolderPolicy.KindLinux) ? (own is null ? "0" : "1") : "0";
                     values["kind_windows"] = own is not null && own.Kinds.Contains(FolderPolicy.KindWindows) ? "1" : "0";
+                    values["kind_network"] = own is not null && own.Kinds.Contains(FolderPolicy.KindNetwork) ? "1" : "0";
                     // пустая запись: галки выкл; если правил нет — галки выкл (не «по умолчанию linux»)
-                    if (own is null) { values["kind_linux"] = "0"; values["kind_windows"] = "0"; }
+                    if (own is null) { values["kind_linux"] = "0"; values["kind_windows"] = "0"; values["kind_network"] = "0"; }
                 }
                 if (await S.Dialogs.Show(new UiDialog { Kind = "folder", Title = "Папка", Folder = f, Values = values }) is FolderEdit edit)
                 {

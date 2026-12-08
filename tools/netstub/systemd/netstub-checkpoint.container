@@ -1,0 +1,19 @@
+[Unit]
+Description=netstub Check Point Gaia (SSH :2203)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/netstub:latest
+ContainerName=netstub-checkpoint
+PublishPort=2203:2203
+EnvironmentFile=/etc/netstub/netstub.env
+Environment=NETSTUB_HOST_KEY=/var/lib/netstub/checkpoint_host_key
+Volume=netstub-data:/var/lib/netstub:Z
+Exec=--mode checkpoint --port 2203
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

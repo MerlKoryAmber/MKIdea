@@ -40,6 +40,8 @@ builder.Services.AddSingleton<BrowserHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BrowserHost>());
 builder.Services.AddSingleton<FleetCheck>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<FleetCheck>());
+builder.Services.AddSingleton<NetConfigCheck>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<NetConfigCheck>());
 builder.Services.AddSingleton<KeyRotate>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<KeyRotate>());
 builder.Services.AddSingleton<RdpPool>();

@@ -1,0 +1,33 @@
+Building configuration...
+
+Current configuration : 4521 bytes
+!
+! Last configuration change at 14:22:01 UTC Mon Dec 8 2025 by admin
+! NVRAM config last updated at 14:22:05 UTC Mon Dec 8 2025 by admin
+!
+version 17.9
+service timestamps debug datetime msec
+service timestamps log datetime msec
+hostname lab-sw1
+!
+boot-start-marker
+boot-end-marker
+!
+aaa new-model
+!
+interface GigabitEthernet0/0/0
+ description uplink
+ ip address 192.168.0.60 255.255.255.0
+ negotiation auto
+!
+interface GigabitEthernet0/0/1
+ description unused
+ no ip address
+ shutdown
+!
+ip forward-protocol nd
+!
+ntp clock-period 36028754
+ntp server 192.168.0.1
+!
+end

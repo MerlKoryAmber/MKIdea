@@ -1,0 +1,19 @@
+[Unit]
+Description=netstub F5 BIG-IP (SSH :2202)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/netstub:latest
+ContainerName=netstub-f5
+PublishPort=2202:2202
+EnvironmentFile=/etc/netstub/netstub.env
+Environment=NETSTUB_HOST_KEY=/var/lib/netstub/f5_host_key
+Volume=netstub-data:/var/lib/netstub:Z
+Exec=--mode f5 --port 2202
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

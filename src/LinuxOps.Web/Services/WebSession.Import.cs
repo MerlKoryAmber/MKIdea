@@ -4,8 +4,8 @@ using LinuxOps.Web.Services.Auth;
 
 namespace LinuxOps.Web.Services;
 
-/// <summary>Строка импорта: что получится и почему. Ok — будет добавлен.</summary>
-public sealed record ImportRow(int Line, string Name, string Host, int Port, bool Windows, string Folder, string User, bool Ok, string Note);
+/// <summary>Строка импорта: что получится и почему. Ok — будет добавлен. Kind: linux | windows | net-cisco | net-f5 | net-checkpoint.</summary>
+public sealed record ImportRow(int Line, string Name, string Host, int Port, string Kind, string Folder, string User, bool Ok, string Note);
 
 /// <summary>
 /// Inventory (0.7.5): импорт хостов из CSV и одна учётка SSH сразу на много хостов.
@@ -21,7 +21,8 @@ public sealed partial class WebSession
         "﻿имя;адрес;порт;тип;папка;логин\r\n" +
         "web-01;10.0.0.11;22;linux;Отдел А/Web;root\r\n" +
         "db-01;db-01.test.loc;;linux;Отдел А/DB;\r\n" +
-        "ts-01;10.0.0.50;3389;windows;Отдел А/Windows;\r\n";
+        "ts-01;10.0.0.50;3389;windows;Отдел А/Windows;\r\n" +
+        "sw-01;10.0.0.60;22;cisco;Отдел А/Network;admin\r\n";
 
     private static readonly Dictionary<string, string> ImportColumns = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -61,32 +62,35 @@ public sealed partial class WebSession
             var folder = string.Join("/", Get("folder").Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             var user = Get("user");
             var line = i + 1;
-            bool? win = type switch
+            var kind = type switch
             {
-                "" or "linux" or "ssh" or "лин" or "линукс" => false,
-                "windows" or "win" or "rdp" or "вин" or "виндовс" => true,
-                _ => null
+                "" or "linux" or "ssh" or "лин" or "линукс" => "linux",
+                "windows" or "win" or "rdp" or "вин" or "виндовс" => "windows",
+                "cisco" => "net-cisco",
+                "f5" or "bigip" or "big-ip" => "net-f5",
+                "checkpoint" or "cp" or "gaia" => "net-checkpoint",
+                _ => ""
             };
-            ImportRow Bad(string why) => new(line, name, host, 0, win == true, folder, user, false, why);
+            ImportRow Bad(string why) => new(line, name, host, 0, kind, folder, user, false, why);
             if (host.Length == 0) { rows.Add(Bad("нет адреса")); continue; }
             // имя, IPv4 или IPv6: латиница, цифры, . - _ : [ ]; не с «-» (иначе ssh примет за ключ)
             if (!HostPattern().IsMatch(host)) { rows.Add(Bad("адрес: латиница, цифры, . - _ :, до 253 знаков, не с «-»")); continue; }
             if (name.Length > 128 || name.Any(char.IsControl)) { rows.Add(Bad("имя длиннее 128 знаков или с управляющими символами")); continue; }
             if (folder.Length > 512 || folder.Split('/').Any(p => p.Length > 128) || folder.Any(char.IsControl)) { rows.Add(Bad("папка: до 128 знаков в имени, без управляющих символов")); continue; }
-            if (win is null) { rows.Add(Bad($"тип «{Get("type")}»: linux или windows")); continue; }
+            if (kind.Length == 0) { rows.Add(Bad($"тип «{Get("type")}»: linux, windows, cisco, f5/bigip, checkpoint/cp/gaia")); continue; }
             var portText = Get("port");
-            var port = win == true ? 3389 : 22;
+            var port = kind == "windows" ? 3389 : 22;
             if (portText.Length > 0 && (!int.TryParse(portText, out port) || port is <= 0 or > 65535)) { rows.Add(Bad("порт — число 1…65535")); continue; }
             if (user.Length > 64 || user.Any(ch => char.IsWhiteSpace(ch) || char.IsControl(ch))) { rows.Add(Bad("логин с пробелами или длиннее 64")); continue; }
-            if (existing.Contains(host)) { rows.Add(new(line, name, host, port, win == true, folder, user, false, "пропуск: адрес уже есть в Inventory")); continue; }
-            if (!inFile.Add(host)) { rows.Add(new(line, name, host, port, win == true, folder, user, false, "пропуск: адрес повторяется в файле")); continue; }
+            if (existing.Contains(host)) { rows.Add(new(line, name, host, port, kind, folder, user, false, "пропуск: адрес уже есть в Inventory")); continue; }
+            if (!inFile.Add(host)) { rows.Add(new(line, name, host, port, kind, folder, user, false, "пропуск: адрес повторяется в файле")); continue; }
             var (parentId, missing) = ResolveFolder(folder);
             if (!CanOnFolder(Perm.HostsEdit, parentId))
             {
-                rows.Add(new(line, name, host, port, win == true, folder, user, false, $"нет права «Inventory» на «{FolderPath(parentId)}»"));
+                rows.Add(new(line, name, host, port, kind, folder, user, false, $"нет права «Inventory» на «{FolderPath(parentId)}»"));
                 continue;
             }
-            rows.Add(new(line, name.Length > 0 ? name : host, host, port, win == true, folder, win == true ? "" : user, true,
+            rows.Add(new(line, name.Length > 0 ? name : host, host, port, kind, folder, kind == "windows" ? "" : user, true,
                 missing.Count > 0 ? "новая папка: " + string.Join("/", missing) : ""));
         }
         return rows;
@@ -127,12 +131,19 @@ public sealed partial class WebSession
                 newFolders.Add(FolderPath(f.Id));
                 parentId = f.Id;
             }
+            var hint = r.Kind switch
+            {
+                "windows" => StoredHost.WindowsHint,
+                var k when k.StartsWith("net-", StringComparison.Ordinal) => k,
+                _ => ""
+            };
             var h = new StoredHost
             {
                 Config = new HostConfig
                 {
-                    Name = r.Name, Host = r.Host, Port = r.Port, Username = r.User, Auth = "PrivateKey", UseSudo = true,
-                    FolderId = parentId, IsSelected = false, DistroHint = r.Windows ? StoredHost.WindowsHint : ""
+                    Name = r.Name, Host = r.Host, Port = r.Port, Username = r.User, Auth = "PrivateKey",
+                    UseSudo = hint.Length == 0,
+                    FolderId = parentId, IsSelected = false, DistroHint = hint
                 }
             };
             _store.SaveHost(h);

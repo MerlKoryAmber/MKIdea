@@ -85,7 +85,7 @@ public static class ApiEndpoints
             var (c, fail) = Authenticate(ctx, store, audit);
             if (c is null) return fail!;
             var folders = store.LoadFolders();
-            return Results.Json(store.LoadHosts().Where(h => !h.IsWindows && Access.CanOn(c.User, Perm.HostsView, h, folders)).Select(h => new
+            return Results.Json(store.LoadHosts().Where(h => !h.IsWindows && !h.IsNetwork && Access.CanOn(c.User, Perm.HostsView, h, folders)).Select(h => new
             {
                 id = h.Id, name = h.Config.Title, address = h.Config.Host, port = h.Config.Port,
                 folder = FolderPath(h.Config.FolderId, folders),

@@ -114,7 +114,8 @@ public static class FleetReport
                     Name = h.Config.Title,
                     Address = h.Config.Host + (h.Config.Port is > 0 and not 22 ? ":" + h.Config.Port : ""),
                     Folder = folderPath(h.Config.FolderId),
-                    Os = string.IsNullOrWhiteSpace(h.Config.DistroHint) ? "—" : DistroLabel.FromHint(h.Config.DistroHint),
+                    Os = h.IsNetwork ? StoredHost.NetVendorLabel(h.NetVendor)
+                        : string.IsNullOrWhiteSpace(h.Config.DistroHint) ? "—" : DistroLabel.FromHint(h.Config.DistroHint),
                     Checked = has ? snap!.At.ToString("yyyy-MM-dd HH:mm") : "не проверялся",
                     Urgent = has ? snap!.Urgent : 0,
                     Security = has ? snap!.Security : 0,

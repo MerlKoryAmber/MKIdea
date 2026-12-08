@@ -88,7 +88,10 @@ public sealed partial class WebSession
         warnings = new();
         var folderId = h.Config.FolderId;
         var policy = EffectivePolicy(folderId);
-        var kind = h.IsWindows ? FolderPolicy.KindWindows : FolderPolicy.KindLinux;
+        var kind = h.IsWindows ? FolderPolicy.KindWindows
+            : h.IsNetwork ? FolderPolicy.KindNetwork
+            : FolderPolicy.KindLinux;
+        var kindLabel = h.IsWindows ? "Windows" : h.IsNetwork ? "Сетевые устройства" : "Linux";
         var host = (h.Config.Host ?? "").Trim();
 
         if (policy is null)
@@ -99,7 +102,7 @@ public sealed partial class WebSession
 
         if (!policy.Kinds.Contains(kind, StringComparer.OrdinalIgnoreCase))
         {
-            var msg = $"Тип «{(h.IsWindows ? "Windows" : "Linux")}» в этой папке не разрешён.";
+            var msg = $"Тип «{kindLabel}» в этой папке не разрешён.";
             if (isAdmin) warnings.Add(msg); else return msg;
         }
 

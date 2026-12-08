@@ -3,6 +3,7 @@
 @inject AuditLog Audit
 @inject IJSRuntime JS
 @inject FleetCheck Fleet
+@inject NetConfigCheck NetCfg
 @inject RecordingsKeeper Keeper
 
 @* Открывается шестерёнкой в шапке. Слева — разделы, справа — выбранный; у каждого раздела своя кнопка «Сохранить».
@@ -97,13 +98,13 @@ else
                 break;
 
             case "fleet":
-                <div class="muted small" style="margin-bottom:6px">Раз в сутки — «Версии ПО» по всем хостам Linux; итог — на вкладке Vulnerabilities. Ключи хостов — только уже подтверждённые. «Проверить сейчас» идёт от имени «расписание», кто нажал — в аудите. Окна «Параметры действий» здесь нет: параметры — ниже; CVE сверяются всегда, через прокси из «Выход в интернет».</div>
+                <div class="muted small" style="margin-bottom:6px">Раз в сутки — «Версии ПО» по хостам Linux и прошивки сетевых устройств; итог — на вкладке Vulnerabilities. Ключи хостов — только уже подтверждённые. «Проверить сейчас» идёт от имени «расписание», кто нажал — в аудите. Окна «Параметры действий» здесь нет: параметры — ниже; CVE сверяются всегда, через прокси из «Выход в интернет».</div>
                 <label class="check"><input type="checkbox" @bind="_fleetOn" /> Проверять ежедневно</label>
                 <div class="form-grid">
                     <label>Время (ЧЧ:ММ)</label><input class="input" @bind="_fleetTime" style="width:100px" placeholder="03:00" />
                 </div>
                 <label class="check"><input type="checkbox" @bind="_fleetVia" /> Списки обновлений — через сервер (туннель SSH)</label>
-                <div class="muted small" style="margin:2px 0 0 22px">Для хостов без интернета: на время проверки хост ходит к репозиториям через сервер LinuxOps Web и его прокси (порты 80 и 443). Туннель могут заметить SIEM / EDR — по согласованию с ИБ. Без галки — напрямую с хоста, не ответили — кэш хоста.</div>
+                <div class="muted small" style="margin:2px 0 0 22px">Для хостов без интернета: на время проверки хост ходит к репозиториям через сервер LinuxOps Web и его прокси (порты 80 и 443). Туннель могут заметить SIEM / EDR — по согласованию с ИБ. Без галки — напрямую с хоста, не ответили — кэш хоста. Сетевые устройства — только SSH, без туннеля.</div>
                 <div class="wrap" style="margin-top:10px">
                     <button class="btn primary" @onclick="SaveFleet">Сохранить</button>
                     <button class="btn" style="margin-left:6px" @onclick="RunFleet" disabled="@Fleet.Running">@(Fleet.Running ? "Идёт проверка…" : "Проверить сейчас")</button>
@@ -112,6 +113,25 @@ else
                 @if (Fleet.LastText.Length > 0)
                 {
                     <div class="muted small" style="margin-top:6px">Последний запуск: @Fleet.LastText</div>
+                }
+                break;
+
+            case "netcfg":
+                <div class="muted small" style="margin-bottom:6px">Снимки running-config / tmsh list / show configuration по сетевым устройствам. Новая версия — только если нормализованный текст изменился. Последняя версия хоста не удаляется.</div>
+                <label class="check"><input type="checkbox" @bind="_netCfgOn" /> Снимать ежедневно</label>
+                <div class="form-grid">
+                    <label>Время (ЧЧ:ММ)</label><input class="input" @bind="_netCfgTime" style="width:100px" placeholder="04:00" />
+                    <label>Хранить, дней</label><input class="input" @bind="_netCfgDays" style="width:100px" placeholder="365" />
+                </div>
+                <div class="muted small" style="margin:2px 0 8px">По умолчанию 365 дней. Последняя версия каждого хоста сохраняется всегда.</div>
+                <div class="wrap" style="margin-top:10px">
+                    <button class="btn primary" @onclick="SaveNetCfg">Сохранить</button>
+                    <button class="btn" style="margin-left:6px" @onclick="RunNetCfg" disabled="@NetCfg.Running">@(NetCfg.Running ? "Идёт съёмка…" : "Снять сейчас")</button>
+                    <span class="muted small" style="margin-left:8px">@_netCfgMsg</span>
+                </div>
+                @if (NetCfg.LastText.Length > 0)
+                {
+                    <div class="muted small" style="margin-top:6px">Последний запуск: @NetCfg.LastText</div>
                 }
                 break;
 
@@ -260,6 +280,7 @@ else
         new("api", "🔌", "Сервисы API", "Сервисные учётки и токены"),
         new("ps", "⌨", "PowerShell и PowerCLI", "Консоль на сервере и модули — только «Админ»"),
         new("fleet", "📊", "Проверка уязвимостей", "«Версии ПО» и CVE по всем хостам — по расписанию"),
+        new("netcfg", "🗂", "Конфиги устройств", "Снимки конфигураций сетевых устройств — по расписанию и срок хранения"),
         new("keys", "🔐", "Ключи SSH", "Логин службы, срок смены и удаление ключа"),
         new("pool", "🪟", "Пул RDP", "Две группы AD: админы — пароль на сеанс, пользователи — по сроку"),
         new("net", "🌐", "Выход в интернет", "Прокси сервера для сверки CVE и туннеля «через сервер»"),
@@ -676,13 +697,15 @@ else
         Audit.Write(S.Who, "настройки: пробный вход AD", $"{r.Login} — OK, назначений: {mine.Count}");
     }
 
-    private bool _fleetOn, _fleetVia;
-    private string _fleetTime = "03:00", _fleetMsg = "";
+    private bool _fleetOn, _fleetVia, _netCfgOn;
+    private string _fleetTime = "03:00", _fleetMsg = "", _netCfgTime = "04:00", _netCfgDays = "365", _netCfgMsg = "";
 
     private void LoadFleet()
     {
         var f = Fleet.Load();
         _fleetOn = f.Enabled; _fleetTime = f.Time; _fleetVia = f.ViaServer;
+        var n = NetCfg.Load();
+        _netCfgOn = n.Enabled; _netCfgTime = n.Time; _netCfgDays = n.KeepDays.ToString();
     }
 
     private void SaveFleet()
@@ -702,6 +725,31 @@ else
         try
         {
             for (var i = 0; i < 600 && (i < 2 || Fleet.Running); i++)
+            {
+                await Task.Delay(1000);
+                StateHasChanged();
+            }
+        }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void SaveNetCfg()
+    {
+        if (!S.Can(Perm.Settings)) return;
+        if (FleetCheck.ValidTime(_netCfgTime) is not { } t) { _netCfgMsg = "Время — ЧЧ:ММ, например 04:00."; return; }
+        if (!int.TryParse(_netCfgDays.Trim(), out var days) || days is < 1 or > 3650) { _netCfgMsg = "Срок хранения — число дней 1…3650."; return; }
+        NetCfg.Save(new NetConfigSchedule(_netCfgOn, t, days), S.Who);
+        _netCfgTime = t; _netCfgDays = days.ToString();
+        _netCfgMsg = _netCfgOn ? $"Сохранено: ежедневно в {t}, хранить {days} дн." : "Сохранено: выключено.";
+    }
+
+    private async Task RunNetCfg()
+    {
+        if (!S.Can(Perm.Settings)) return;
+        _netCfgMsg = NetCfg.RunNow(S.Who) ? "Запущено от имени «расписание»." : "Съёмка уже идёт.";
+        try
+        {
+            for (var i = 0; i < 600 && (i < 2 || NetCfg.Running); i++)
             {
                 await Task.Delay(1000);
                 StateHasChanged();

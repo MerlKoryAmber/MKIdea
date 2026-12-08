@@ -63,8 +63,8 @@ else
             var hosts = HostsIn(f.Id).ToList();
             // при фильтре (Actions / Files) пустые ветки не рисуем — иначе папки без права засоряют дерево
             if (Filter is not null && hosts.Count == 0) continue;
-            // галка папки — только Linux: Windows в дереве виден, в план каталога не входит
-            var linux = hosts.Where(h => !h.IsWindows).ToList();
+            // галка папки — только Linux: Windows и сетевые в дереве видны, в план каталога не входят
+            var linux = hosts.Where(h => !h.IsWindows && !h.IsNetwork).ToList();
             var all = linux.Count > 0 && linux.All(h => h.Config.IsSelected);
             var some = linux.Any(h => h.Config.IsSelected);
             // галка у папки — только если отметили саму папку; отмеченные внутри хосты — «частично» (черта)
@@ -109,14 +109,14 @@ else
             var c = h.Config;
             <div class="tree-row host @(ReferenceEquals(Selected, h) ? "selected" : "")" style="padding-left:@(depth * 19 + 20)px"
                  draggable="@(Drop.HasDelegate ? "true" : "false")" @ondragstart="() => StartDrag(h)" @ondragenter="() => Over(FolderOf(h))"
-                 @ondrop="() => DoDrop(FolderOf(h))" @ondrop:stopPropagation="true" title="@(h.IsWindows ? c.Title + " · RDP " + c.Host : c.Display)"
+                 @ondrop="() => DoDrop(FolderOf(h))" @ondrop:stopPropagation="true" title="@(h.IsWindows ? c.Title + " · RDP " + c.Host : h.IsNetwork ? c.Title + " · " + StoredHost.NetVendorLabel(h.NetVendor) + " " + c.Host : c.Display)"
                  @onclick="() => Pick(h)" @ondblclick="() => Activated.InvokeAsync(h)"
                  @oncontextmenu="e => Menu(h, e)" @oncontextmenu:preventDefault="@Context.HasDelegate">
                 @if (Checks)
                 {
-                    @if (h.IsWindows)
+                    @if (h.IsWindows || h.IsNetwork)
                     {
-                        <input type="checkbox" disabled title="Действия каталога — только хосты Linux" />
+                        <input type="checkbox" disabled title="@(h.IsNetwork ? "Сетевые устройства — не в плане Actions" : "Действия каталога — только хосты Linux")" />
                     }
                     else
                     {
@@ -128,13 +128,17 @@ else
                 {
                     <span class="distro" style="background:#0078D4" title="Windows · RDP">W</span>
                 }
+                else if (h.IsNetwork)
+                {
+                    <span class="distro" style="background:@StoredHost.NetColor(h.NetVendor)" title="@StoredHost.NetVendorLabel(h.NetVendor)">@StoredHost.NetLetter(h.NetVendor)</span>
+                }
                 else
                 {
                     <span class="distro" style="background:@c.IconColor" title="@c.IconTip">@c.IconLetter</span>
                 }
                 <span class="tree-text">
                     <span class="tree-title">@c.Title</span>
-                    <span class="tree-sub">@(h.IsWindows ? "RDP · " + c.Host + (c.Port is > 0 and not 3389 ? ":" + c.Port : "") : c.Subtitle)</span>
+                    <span class="tree-sub">@(h.IsWindows ? "RDP · " + c.Host + (c.Port is > 0 and not 3389 ? ":" + c.Port : "") : h.IsNetwork ? StoredHost.NetVendorLabel(h.NetVendor) + " · " + c.Host : c.Subtitle)</span>
                 </span>
                 <span class="dot" style="background:@c.StatusColor" title="@c.Status"></span>
             </div>
@@ -156,7 +160,7 @@ else
     {
         if (Checks)
         {
-            if (item is StoredHost h && !h.IsWindows) await CheckHost(h, !h.Config.IsSelected);
+            if (item is StoredHost h && !h.IsWindows && !h.IsNetwork) await CheckHost(h, !h.Config.IsSelected);
             return;
         }
         await SelectedChanged.InvokeAsync(item);
@@ -166,6 +170,7 @@ else
 
     private async Task CheckHost(StoredHost h, bool on)
     {
+        if (h.IsWindows || h.IsNetwork) return;
         h.Config.IsSelected = on;
         // сняли хост — снять отметку с папок над ним
         if (!on)
@@ -176,7 +181,7 @@ else
 
     private async Task CheckFolder(HostFolder f, bool on)
     {
-        foreach (var h in HostsIn(f.Id).Where(h => !h.IsWindows)) h.Config.IsSelected = on;
+        foreach (var h in HostsIn(f.Id).Where(h => !h.IsWindows && !h.IsNetwork)) h.Config.IsSelected = on;
         foreach (var sub in SubFolders(f.Id).Append(f.Id))
             if (on) S.CheckedFolders.Add(sub); else S.CheckedFolders.Remove(sub);
         if (!on)

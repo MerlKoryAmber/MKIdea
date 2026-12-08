@@ -11,7 +11,7 @@ public sealed partial class WebSession
     public async Task<ChangeIpProbe?> ProbeChangeIpAsync(StoredHost host, string? newAddress, CancellationToken ct = default)
     {
         if (!AllowedOn(Perm.RunCheck, host, "смена IP: проверка")) return null;
-        if (host.IsWindows)
+        if (host.IsWindows || host.IsNetwork)
         {
             Warn("Смена IP — только для хостов Linux.");
             return null;
@@ -26,7 +26,7 @@ public sealed partial class WebSession
     {
         const string what = "смена IP";
         if (!AllowedOn(Perm.RunApply, host, what)) return;
-        if (host.IsWindows) { Warn("Смена IP — только для хостов Linux."); return; }
+        if (host.IsWindows || host.IsNetwork) { Warn("Смена IP — только для хостов Linux."); return; }
 
         var inventory = Hosts.Where(h => !ReferenceEquals(h, host)).Select(h => h.Config.Host);
         var err = ChangeIp.ValidateRequest(request, probe, inventory);

@@ -87,7 +87,7 @@
 
     private string Hint => "«Применить» пишет логин, пароль или свой файл ключа и sudo только в инвентарь — на хосты ничего не уходит. «Создать ключ службы» ставит ключ на учётку из ⚙ → «Ключи SSH» и переводит хост на вход ей. Ключ прежнего пользователя на хосте не снимается.";
 
-    private List<StoredHost> Linux => S.Hosts.Where(h => !h.IsWindows).ToList();
+    private List<StoredHost> Linux => S.Hosts.Where(h => !h.IsWindows).ToList(); // Linux + сетевые (SSH-учётка)
 
     private IEnumerable<StoredHost> Visible => _filter.Trim().Length == 0 ? Linux
         : Linux.Where(h => $"{h.Config.Title} {h.Config.Host} {S.FolderPath(h.Config.FolderId)}".Contains(_filter.Trim(), StringComparison.OrdinalIgnoreCase));

@@ -1,0 +1,9 @@
+Sys::Version
+Main Package
+  Product     BIG-IP
+  Version     15.1.5
+  Build       0.0.10
+  Edition     Final
+  Date        Wed Jul 28 12:00:00 PDT 2021
+
+Hotfix Bundle: Hotfix-BIGIP-15.1.5-0.0.10-ENG.tgz

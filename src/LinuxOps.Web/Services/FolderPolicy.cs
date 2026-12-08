@@ -8,11 +8,12 @@ public sealed class FolderPolicy
 {
     public List<string> Subnets { get; set; } = new();
     public List<string> DnsSuffixes { get; set; } = new();
-    /// <summary>Разрешённые типы: linux, windows (фаза 2 — network).</summary>
+    /// <summary>Разрешённые типы: linux, windows, network.</summary>
     public List<string> Kinds { get; set; } = new();
 
     public const string KindLinux = "linux";
     public const string KindWindows = "windows";
+    public const string KindNetwork = "network";
 
     public bool IsEmpty => Subnets.Count == 0 && DnsSuffixes.Count == 0 && Kinds.Count == 0;
 
@@ -26,6 +27,7 @@ public sealed class FolderPolicy
         {
             KindLinux => "Linux",
             KindWindows => "Windows",
+            KindNetwork => "Сетевые устройства",
             _ => k
         }));
         var left = parts.Count == 0 ? "—" : string.Join(", ", parts);

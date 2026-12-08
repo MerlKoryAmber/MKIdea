@@ -392,6 +392,10 @@ public static partial class CveCheck
 
     // ---------- NVD ----------
 
+    /// <summary>
+    /// CPE для NVD: значение — «vendor:product» (часть a) или «o:vendor:product» / «a:vendor:product».
+    /// Прошивки сетевых устройств — o:…; модули F5 — a:f5:big-ip_….
+    /// </summary>
     private static readonly Dictionary<string, string[]> NvdCpes = new()
     {
         ["nginx"] = new[] { "f5:nginx", "f5:nginx_open_source", "nginx:nginx" },
@@ -406,13 +410,28 @@ public static partial class CveCheck
         ["redis"] = new[] { "redis:redis" },
         ["node"] = new[] { "nodejs:node.js" },
         ["java"] = new[] { "oracle:openjdk" },
-        ["python"] = new[] { "python:python" }
+        ["python"] = new[] { "python:python" },
+        // сетевые устройства (0.7.36)
+        ["cisco-ios"] = new[] { "o:cisco:ios" },
+        ["cisco-ios-xe"] = new[] { "o:cisco:ios_xe" },
+        ["cisco-nx-os"] = new[] { "o:cisco:nx-os" },
+        ["f5-big-ip-ltm"] = new[] { "a:f5:big-ip_local_traffic_manager" },
+        ["f5-big-ip-asm"] = new[] { "a:f5:big-ip_application_security_manager" },
+        ["f5-big-ip-apm"] = new[] { "a:f5:big-ip_access_policy_manager" },
+        ["f5-big-ip-afm"] = new[] { "a:f5:big-ip_advanced_firewall_manager" },
+        ["f5-big-ip-gtm"] = new[] { "a:f5:big-ip_global_traffic_manager" },
+        ["checkpoint-gaia"] = new[] { "o:checkpoint:gaia_os" }
     };
 
-    /// <summary>Версия в виде CPE: OpenSSH 9.6p1 → 9.6:p1, Java 1.8.0_392 → 1.8.0:update392.</summary>
+    /// <summary>Версия в виде CPE: OpenSSH 9.6p1 → 9.6:p1, Java 1.8.0_392 → 1.8.0:update392; Cisco 15.2(4)M7 → 15.2\(4\)M7.</summary>
     private static string NvdVersion(string product, string v)
     {
         v = v.Trim();
+        if (v.Length == 0) return "";
+        if (product.StartsWith("cisco-", StringComparison.Ordinal))
+            return CpeEscapeVersion(v.ToLowerInvariant()); // в NVD версии Cisco строчными: 15.2\(4\)m7
+        if (product == "checkpoint-gaia")
+            return v.TrimStart('R', 'r').Length > 0 ? "r" + v.TrimStart('R', 'r') : "";
         if (v.Length == 0 || !char.IsDigit(v[0])) return "";
         if (product == "openssh")
         {
@@ -427,16 +446,39 @@ public static partial class CveCheck
         return Regex.Match(v, @"^[0-9][0-9A-Za-z.]*").Value.TrimEnd('.');
     }
 
+    /// <summary>Экранирование спецсимволов CPE 2.3 в версии (скобки Cisco и т. п.).</summary>
+    internal static string CpeEscapeVersion(string v)
+    {
+        var sb = new System.Text.StringBuilder(v.Length + 4);
+        foreach (var ch in v.Trim().TrimEnd(','))
+        {
+            if (ch is '\\' or ':' or '?' or '*' or '(' or ')') sb.Append('\\');
+            sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    internal static string CpeUnescapeVersion(string v) =>
+        v.Replace("\\", "", StringComparison.Ordinal);
+
+    private static (string Part, string VendorProduct) SplitCpe(string cpe)
+    {
+        if (cpe.StartsWith("o:", StringComparison.Ordinal) || cpe.StartsWith("a:", StringComparison.Ordinal))
+            return (cpe[..1], cpe[2..]);
+        return ("a", cpe);
+    }
+
     private static async Task<string> Nvd(PlanInfo p, List<(string, double, bool, string, string, Evr)> open, Ctx ctx)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var plainVersion = p.Version.Split(':')[0];
+        var plainVersion = CpeUnescapeVersion(p.Version.Split(':')[0]);
         var errors = new List<string>();
-        foreach (var cpe in NvdCpes[p.Product])
+        foreach (var cpeRaw in NvdCpes[p.Product])
         {
+            var (part, cpe) = SplitCpe(cpeRaw);
             var url = "https://services.nvd.nist.gov/rest/json/cves/2.0?virtualMatchString="
-                      + Uri.EscapeDataString($"cpe:2.3:a:{cpe}:{p.Version}") + "&resultsPerPage=2000";
-            var f = await Get($"nvd-{cpe.Replace(':', '_')}-{p.Version.Replace(':', '_')}", url, ctx, nvd: true);
+                      + Uri.EscapeDataString($"cpe:2.3:{part}:{cpe}:{p.Version}") + "&resultsPerPage=2000";
+            var f = await Get($"nvd-{part}-{cpe.Replace(':', '_')}-{p.Version.Replace(':', '_').Replace('\\', '_')}", url, ctx, nvd: true);
             if (f.Body is null) { errors.Add(f.Error); continue; }
             using var doc = JsonDocument.Parse(f.Body);
             if (doc.RootElement.ValueKind != JsonValueKind.Object || !Prop(doc.RootElement, "vulnerabilities", out var vs)) continue;
@@ -524,16 +566,16 @@ public static partial class CveCheck
                     if (!criteria.Contains($":{vendorProduct}:", StringComparison.Ordinal)) continue;
                     any = true;
                     var parts = criteria.Split(':');
-                    var exact = parts.Length > 5 ? parts[5] : "*";
+                    var exact = parts.Length > 5 ? CpeUnescapeVersion(parts[5]) : "*";
                     if (exact is not ("*" or "-"))
                     {
                         if (Rpm.VerCmp(version, exact) == 0) return true;
                         continue;
                     }
-                    if (Str(m, "versionStartIncluding") is { Length: > 0 } si && Rpm.VerCmp(version, si) < 0) continue;
-                    if (Str(m, "versionStartExcluding") is { Length: > 0 } se && Rpm.VerCmp(version, se) <= 0) continue;
-                    if (Str(m, "versionEndExcluding") is { Length: > 0 } ee && Rpm.VerCmp(version, ee) >= 0) continue;
-                    if (Str(m, "versionEndIncluding") is { Length: > 0 } ei && Rpm.VerCmp(version, ei) > 0) continue;
+                    if (Str(m, "versionStartIncluding") is { Length: > 0 } si && Rpm.VerCmp(version, CpeUnescapeVersion(si)) < 0) continue;
+                    if (Str(m, "versionStartExcluding") is { Length: > 0 } se && Rpm.VerCmp(version, CpeUnescapeVersion(se)) <= 0) continue;
+                    if (Str(m, "versionEndExcluding") is { Length: > 0 } ee && Rpm.VerCmp(version, CpeUnescapeVersion(ee)) >= 0) continue;
+                    if (Str(m, "versionEndIncluding") is { Length: > 0 } ei && Rpm.VerCmp(version, CpeUnescapeVersion(ei)) > 0) continue;
                     return true;
                 }
             }

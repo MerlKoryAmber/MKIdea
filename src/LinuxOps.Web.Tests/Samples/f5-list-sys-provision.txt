@@ -1,0 +1,39 @@
+sys provision afm {
+    level none
+}
+sys provision am {
+    level none
+}
+sys provision apm {
+    level none
+}
+sys provision asm {
+    level none
+}
+sys provision avr {
+    level none
+}
+sys provision fps {
+    level none
+}
+sys provision gtm {
+    level none
+}
+sys provision ilx {
+    level none
+}
+sys provision LC {
+    level none
+}
+sys provision ltm {
+    level nominal
+}
+sys provision pem {
+    level none
+}
+sys provision swg {
+    level none
+}
+sys provision urldb {
+    level none
+}

@@ -1,0 +1,32 @@
+# Шаблон systemd без контейнера: systemctl enable --now netstub@cisco
+# Предпочтительный путь на стенде — run-podman.sh или systemd/*.container (quadlet).
+#
+# Подготовка:
+#   useradd -r -d /var/lib/netstub -s /sbin/nologin netstub
+#   mkdir -p /opt/netstub /etc/netstub /var/lib/netstub
+#   cp -a tools/netstub/. /opt/netstub/
+#   python3 -m pip install -r /opt/netstub/requirements.txt
+#   cp /opt/netstub/netstub.env.example /etc/netstub/netstub.env  # задать пароли
+#   cp /opt/netstub/netstub@.service /etc/systemd/system/
+#   systemctl daemon-reload
+#   systemctl enable --now netstub@cisco netstub@f5 netstub@checkpoint
+
+[Unit]
+Description=LinuxOps Web netstub (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/netstub/netstub.env
+Environment=NETSTUB_HOST_KEY=/var/lib/netstub/%i_host_key
+Environment=PYTHONPATH=/opt/netstub
+WorkingDirectory=/opt/netstub
+ExecStart=/opt/netstub/netstub-run.sh %i
+Restart=on-failure
+RestartSec=3
+User=netstub
+Group=netstub
+
+[Install]
+WantedBy=multi-user.target

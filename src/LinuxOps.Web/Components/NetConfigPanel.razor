@@ -1,0 +1,130 @@
+@* Конфигурации сетевого устройства: список версий, просмотр, diff, скачать, снять сейчас. *@
+@inject IJSRuntime JS
+
+<div class="modal-overlay" @onclick="Close">
+    <div class="modal panel" style="width:min(920px,96vw);height:min(720px,90vh);display:flex;flex-direction:column" @onclick:stopPropagation="true">
+        <div class="surface-header row">
+            <div class="grow">
+                <div class="section-title">Конфигурация · @Host.Config.Title</div>
+                <div class="muted small">@StoredHost.NetVendorLabel(Host.NetVendor) · @Host.Config.Host</div>
+            </div>
+            <button class="btn sm" @onclick="Snap" disabled="@_busy">Снять сейчас</button>
+            <button class="btn-icon" title="Закрыть" @onclick="Close">×</button>
+        </div>
+        @if (_err.Length > 0) { <div class="error small" style="margin:0 12px">@_err</div> }
+        @if (_msg.Length > 0) { <div class="muted small" style="margin:0 12px">@_msg</div> }
+        @{
+            var (lastErr, lastAt) = S.NetConfigLastError(Host);
+        }
+        @if (lastErr.Length > 0)
+        {
+            <div class="error small" style="margin:4px 12px">Последняя ошибка снимка (@lastAt): @lastErr</div>
+        }
+        <div class="row" style="flex:1;min-height:0;gap:0">
+            <div class="scroll" style="width:280px;border-right:1px solid var(--border,#ddd);padding:8px">
+                <table class="grid">
+                    <thead><tr><th>Дата</th><th>Кто</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var s in _list)
+                        {
+                            <tr class="@(s.Id == _selA ? "selected" : "")" @onclick="() => Pick(s.Id)">
+                                <td title="@s.At.ToString("yyyy-MM-dd HH:mm:ss")">@s.At.ToString("dd.MM HH:mm")</td>
+                                <td class="ell" title="@s.Who">@s.Who</td>
+                                <td>
+                                    <label class="check small" title="A" @onclick:stopPropagation="true"><input type="radio" name="da" checked="@(_diffA == s.Id)" @onchange="() => _diffA = s.Id" /></label>
+                                    <label class="check small" title="B" @onclick:stopPropagation="true"><input type="radio" name="db" checked="@(_diffB == s.Id)" @onchange="() => _diffB = s.Id" /></label>
+                                </td>
+                            </tr>
+                        }
+                        @if (_list.Count == 0) { <tr><td colspan="3" class="muted">Снимков ещё нет.</td></tr> }
+                    </tbody>
+                </table>
+                <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">
+                    <button class="btn sm" disabled="@(_diffA == 0 || _diffB == 0 || _diffA == _diffB)" @onclick="DoDiff">Сравнить A/B</button>
+                    <button class="btn sm" disabled="@(_selA == 0)" @onclick="DoDownload">Скачать .txt</button>
+                </div>
+            </div>
+            <div class="scroll grow" style="padding:10px;font-family:ui-monospace,Consolas,monospace;font-size:12px;white-space:pre-wrap">
+                @if (_diff is { } d)
+                {
+                    <div class="muted small" style="margin-bottom:6px;font-family:inherit">Сравнение @_diffA ↔ @_diffB (нормализованный текст)</div>
+                    @foreach (var line in d)
+                    {
+                        <div style="@(line.Kind == "+" ? "background:#e6ffed" : line.Kind == "-" ? "background:#ffeef0" : "")">@line.Kind @line.Text</div>
+                    }
+                }
+                else if (_view is { } v)
+                {
+                    <div class="muted small" style="margin-bottom:6px;font-family:inherit">Версия @v.Id · @v.At.ToString("yyyy-MM-dd HH:mm") · @v.Size байт · @v.Who</div>
+                    @v.Body
+                }
+                else
+                {
+                    <div class="muted">Выберите версию слева.</div>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    [Parameter, EditorRequired] public StoredHost Host { get; set; } = null!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private List<NetConfigSnap> _list = new();
+    private long _selA, _diffA, _diffB;
+    private NetConfigSnap? _view;
+    private List<(string Kind, string Text)>? _diff;
+    private string _err = "", _msg = "";
+    private bool _busy;
+
+    protected override void OnInitialized() => Reload();
+
+    private void Reload()
+    {
+        _list = S.ListNetConfigs(Host);
+        if (_selA != 0 && _list.All(x => x.Id != _selA)) { _selA = 0; _view = null; }
+    }
+
+    private void Pick(long id)
+    {
+        _diff = null;
+        _selA = id;
+        _view = S.ViewNetConfig(Host, id);
+        if (_view is null) _err = "Нет права или версия не найдена.";
+        else _err = "";
+    }
+
+    private async Task Snap()
+    {
+        _busy = true; _msg = ""; _err = "";
+        try
+        {
+            var (ok, text, _) = await S.SnapNetConfigAsync(Host);
+            if (ok) _msg = text; else _err = text;
+            Reload();
+        }
+        finally { _busy = false; }
+    }
+
+    private void DoDiff()
+    {
+        _view = null;
+        var r = S.DiffNetConfigs(Host, _diffA, _diffB);
+        if (r is null) { _err = "Нет права или версии не найдены."; _diff = null; return; }
+        _diff = r.Value.Diff;
+        _err = "";
+    }
+
+    private async Task DoDownload()
+    {
+        var (name, bytes) = S.DownloadNetConfig(Host, _selA);
+        if (name is null || bytes is null) { _err = "Нет права или версия не найдена."; return; }
+        var b64 = Convert.ToBase64String(bytes);
+        await JS.InvokeVoidAsync("lo.saveData", name, "text/plain;charset=utf-8", b64);
+        _msg = "Скачано: " + name;
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+}

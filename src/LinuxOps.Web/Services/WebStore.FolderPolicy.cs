@@ -39,7 +39,7 @@ public sealed partial class WebStore
         {
             Subnets = policy.Subnets.Select(s => s.Trim()).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
             DnsSuffixes = policy.DnsSuffixes.Select(s => s.Trim().TrimStart('.')).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            Kinds = policy.Kinds.Select(k => k.Trim().ToLowerInvariant()).Where(k => k is FolderPolicy.KindLinux or FolderPolicy.KindWindows)
+            Kinds = policy.Kinds.Select(k => k.Trim().ToLowerInvariant()).Where(k => k is FolderPolicy.KindLinux or FolderPolicy.KindWindows or FolderPolicy.KindNetwork)
                 .Distinct().ToList()
         };
         if (clean.IsEmpty)

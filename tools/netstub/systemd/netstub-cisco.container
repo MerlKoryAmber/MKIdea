@@ -1,0 +1,25 @@
+# Podman quadlet (systemd generator). Положить в /etc/containers/systemd/
+# и: systemctl daemon-reload && systemctl start netstub-cisco
+#
+# Требует /etc/netstub/netstub.env и образ localhost/netstub:latest
+# (собрать: podman build -t localhost/netstub:latest /opt/netstub).
+
+[Unit]
+Description=netstub Cisco IOS XE (SSH :2201)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+Image=localhost/netstub:latest
+ContainerName=netstub-cisco
+PublishPort=2201:2201
+EnvironmentFile=/etc/netstub/netstub.env
+Environment=NETSTUB_HOST_KEY=/var/lib/netstub/cisco_host_key
+Volume=netstub-data:/var/lib/netstub:Z
+Exec=--mode cisco --port 2201
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

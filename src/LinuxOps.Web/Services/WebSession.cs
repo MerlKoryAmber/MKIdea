@@ -115,7 +115,10 @@ public sealed partial class WebSession : IDisposable
     }
 
     /// <summary>Хосты Linux (Actions, опрос, терминал, файлы); Windows — только RDP.</summary>
-    public IEnumerable<StoredHost> LinuxHosts => Hosts.Where(h => !h.IsWindows);
+    public IEnumerable<StoredHost> LinuxHosts => Hosts.Where(h => !h.IsWindows && !h.IsNetwork);
+    public IEnumerable<StoredHost> NetworkHosts => Hosts.Where(h => h.IsNetwork);
+    /// <summary>Хосты для вкладки Vulnerabilities: Linux и сетевые устройства.</summary>
+    public IEnumerable<StoredHost> FleetHosts => Hosts.Where(h => !h.IsWindows);
     /// <summary>Отмеченные в дереве Actions — только с правом Actions (чужие галки после смены прав не участвуют).</summary>
     public IEnumerable<StoredHost> SelectedHosts => LinuxHosts.Where(h => h.Config.IsSelected && CanOn(Auth.Perm.Actions, h));
     public IEnumerable<ActionDefinition> PlannedActions => Actions.Where(a => a.IsSelected).Select(a => a.Definition);
@@ -262,7 +265,8 @@ public sealed partial class WebSession : IDisposable
             if (p.Host is not null && map.TryGetValue(p.Host, out var stored))
             {
                 if (p.HostStatus is not null) stored.Config.Status = p.HostStatus;
-                if (!string.IsNullOrWhiteSpace(p.DistroHint) && stored.Config.DistroHint != p.DistroHint)
+                if (!string.IsNullOrWhiteSpace(p.DistroHint) && stored.Config.DistroHint != p.DistroHint
+                    && !StoredHost.DistroHintLocked(stored.Config.DistroHint))
                 {
                     stored.Config.DistroHint = p.DistroHint;
                     try { _store.SetDistroHint(stored.Id, p.DistroHint); } catch { }
@@ -500,7 +504,8 @@ public sealed partial class WebSession : IDisposable
         foreach (var (h, ok, hint) in results)
         {
             h.Config.Status = ok ? "Online" : "Offline";
-            if (ok && !string.IsNullOrWhiteSpace(hint) && h.Config.DistroHint != hint)
+            if (ok && !string.IsNullOrWhiteSpace(hint) && h.Config.DistroHint != hint
+                && !StoredHost.DistroHintLocked(h.Config.DistroHint))
             {
                 h.Config.DistroHint = hint;
                 _store.SetDistroHint(h.Id, hint);
@@ -691,7 +696,7 @@ public sealed partial class WebSession : IDisposable
 
     // ---------- хосты и папки (Inventory) ----------
 
-    public void SaveHost(StoredHost h, string? password, string? key, string? keyName)
+    public void SaveHost(StoredHost h, string? password, string? key, string? keyName, string? enable = null)
     {
         // свежая копия из базы: окно могло уже переписать Config (адрес) — для делегата сверяем и фиксируем папку
         var prev = _store.LoadHosts().FirstOrDefault(x => x.Id == h.Id);
@@ -707,6 +712,8 @@ public sealed partial class WebSession : IDisposable
             c.Name = p.Name; c.Host = p.Host; c.Port = p.Port; c.Username = p.Username; c.Auth = p.Auth;
             c.UseSudo = p.UseSudo; c.FolderId = p.FolderId; c.DistroHint = p.DistroHint;
         }
+
+        if (h.IsNetwork) h.Config.UseSudo = false;
 
         if (isNew)
         {
@@ -733,34 +740,43 @@ public sealed partial class WebSession : IDisposable
         }
         if (warnings.Count > 0) Warn(string.Join(" ", warnings));
 
-        // делегат сменил адрес/порт — старые пароль и ключ не едут на новый адрес: что не введено заново, стирается
+        // делегат сменил адрес/порт — старые пароль, ключ и enable не едут на новый адрес
         if (!isNew && !isAdmin)
         {
             var addrChanged = !string.Equals(prev!.Config.Host.Trim(), h.Config.Host.Trim(), StringComparison.OrdinalIgnoreCase)
                 || prev.Config.Port != h.Config.Port;
             if (addrChanged)
             {
-                var none = password is null && key is null;
+                var none = password is null && key is null && enable is null;
                 password ??= "";
                 key ??= "";
+                enable ??= "";
                 _audit.Write(Who, "хост: секреты стёрты",
                     $"{h.Config.Title}: смена адреса {prev.Config.Host}:{prev.Config.Port} → {h.Config.Host}:{h.Config.Port}" +
-                    (none ? " без новой учётки" : " — прежние пароль и ключ заменены введёнными"));
+                    (none ? " без новой учётки" : " — прежние секреты заменены введёнными"));
             }
         }
 
-        _store.SaveHost(h, password, key, keyName);
+        _store.SaveHost(h, password, key, keyName, enable);
         if (isNew) Hosts.Add(h);
         else if (!Hosts.Contains(h) && Hosts.FirstOrDefault(x => x.Id == h.Id) is null) Hosts.Add(h);
+        var kind = h.IsWindows ? "Windows, RDP "
+            : h.IsNetwork ? StoredHost.NetVendorLabel(h.NetVendor) + ", SSH "
+            : "";
         _audit.Write(Who, isNew ? "хост: добавлен" : "хост: изменён",
-            (h.IsWindows ? $"{h.Config.Title} (Windows, RDP {h.Config.Host}:{h.Config.Port})" : $"{h.Config.Title} ({h.Config.Username}@{h.Config.Host}:{h.Config.Port})") +
+            (h.IsWindows
+                ? $"{h.Config.Title} (Windows, RDP {h.Config.Host}:{h.Config.Port})"
+                : h.IsNetwork
+                    ? $"{h.Config.Title} ({StoredHost.NetVendorLabel(h.NetVendor)}, {h.Config.Username}@{h.Config.Host}:{h.Config.Port})"
+                    : $"{h.Config.Title} ({h.Config.Username}@{h.Config.Host}:{h.Config.Port})") +
             (password is not null ? (password.Length > 0 ? ", пароль задан" : ", пароль убран") : "") +
-            (key is not null ? (key.Length > 0 ? $", ключ загружен ({keyName})" : ", ключ убран") : ""));
+            (key is not null ? (key.Length > 0 ? $", ключ загружен ({keyName})" : ", ключ убран") : "") +
+            (enable is not null ? (enable.Length > 0 ? ", enable задан" : ", enable убран") : ""));
         Notify();
     }
 
     /// <summary>«Проверить подключение» в окне «Хост»: поля окна + секреты из хранилища, если их не меняли.</summary>
-    public async Task<(bool Ok, string Text)> TestConnect(StoredHost existing, HostConfig cfg, string? password, string? key)
+    public async Task<(bool Ok, string Text)> TestConnect(StoredHost existing, HostConfig cfg, string? password, string? key, string? enable = null)
     {
         if (!CanTestHost(existing, "хост: проверка подключения")) return (false, "Нет права менять этот хост.");
         // сохранённый пароль или ключ — только на тот же адрес и порт: иначе их можно увести на свой сервер
@@ -768,13 +784,25 @@ public sealed partial class WebSession : IDisposable
         var stored = Hosts.Contains(existing) && same ? _store.ForConnect(existing) : null;
         var test = new HostConfig
         {
-            Name = cfg.Name, Host = cfg.Host, Port = cfg.Port, Username = cfg.Username, Auth = cfg.Auth, UseSudo = cfg.UseSudo,
+            Name = cfg.Name, Host = cfg.Host, Port = cfg.Port, Username = cfg.Username, Auth = cfg.Auth,
+            UseSudo = cfg.UseSudo, DistroHint = cfg.DistroHint,
             Password = password ?? stored?.Password ?? "",
             PrivateKeyText = key ?? stored?.PrivateKeyText ?? ""
         };
         WebPrompts.Channel.Value = Prompts;
         try
         {
+            if ((cfg.DistroHint ?? "").StartsWith(StoredHost.NetPrefix, StringComparison.OrdinalIgnoreCase)
+                || existing.IsNetwork)
+            {
+                var vendor = ((cfg.DistroHint ?? existing.Config.DistroHint) ?? "")
+                    .StartsWith(StoredHost.NetPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? (cfg.DistroHint ?? existing.Config.DistroHint)![StoredHost.NetPrefix.Length..]
+                    : existing.NetVendor;
+                var info = await Task.Run(() => Net.NetSsh.ReadFirmware(test, vendor));
+                _audit.Write(Who, "хост: проверка подключения", $"{test.Username}@{test.Host}:{test.Port} — OK, {info.Display}");
+                return (true, $"Подключено. {info.Display}");
+            }
             var d = await Task.Run(() =>
             {
                 using var ssh = SshRunner.Connect(test);

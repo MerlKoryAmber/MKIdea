@@ -38,6 +38,7 @@
                             Типы хостов:
                             <label style="margin-left:8px"><input type="checkbox" @bind="_pLinux" /> Linux</label>
                             <label style="margin-left:8px"><input type="checkbox" @bind="_pWindows" /> Windows</label>
+                            <label style="margin-left:8px"><input type="checkbox" @bind="_pNetwork" /> Сетевые устройства</label>
                         </div>
                         <div class="wrap" style="margin-top:6px">
                             <button class="btn primary" @onclick="() => SavePolicy(folder)">Сохранить правила этой папки</button>
@@ -111,7 +112,7 @@
     private string _roleId = "operator", _msg = "";
 
     private string _pSubnets = "", _pDns = "";
-    private bool _pLinux, _pWindows, _ownPolicy;
+    private bool _pLinux, _pWindows, _pNetwork, _ownPolicy;
 
     protected override void OnInitialized()
     {
@@ -129,6 +130,7 @@
         _pDns = own is null ? "" : string.Join(", ", own.DnsSuffixes);
         _pLinux = own?.Kinds.Contains(FolderPolicy.KindLinux) ?? false;
         _pWindows = own?.Kinds.Contains(FolderPolicy.KindWindows) ?? false;
+        _pNetwork = own?.Kinds.Contains(FolderPolicy.KindNetwork) ?? false;
     }
 
     private static List<string> SplitList(string text) =>
@@ -139,6 +141,7 @@
         var p = new FolderPolicy { Subnets = SplitList(_pSubnets), DnsSuffixes = SplitList(_pDns) };
         if (_pLinux) p.Kinds.Add(FolderPolicy.KindLinux);
         if (_pWindows) p.Kinds.Add(FolderPolicy.KindWindows);
+        if (_pNetwork) p.Kinds.Add(FolderPolicy.KindNetwork);
         if (p.Kinds.Count == 0 && (p.Subnets.Count > 0 || p.DnsSuffixes.Count > 0)) { _msg = "Отметьте хотя бы один тип хостов — иначе завести нельзя ничего."; return; }
         if (S.SaveFolderPolicy(f.Id, p)) { _msg = p.IsEmpty ? "Свои правила сняты." : "Правила сохранены."; LoadPolicy(); }
         else _msg = "Правила не сохранены — см. сообщение вверху.";

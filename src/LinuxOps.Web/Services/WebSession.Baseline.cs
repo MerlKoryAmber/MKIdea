@@ -20,7 +20,7 @@ public sealed partial class WebSession
     {
         if (!CanManageBaselines)
             return (null, "Нужно право «Применить» на всё.");
-        if (host.IsWindows)
+        if (host.IsWindows || host.IsNetwork)
             return (null, "Хосты Windows пропускаются — эталон только для Linux.");
         name = name.Trim();
         if (name.Length == 0) return (null, "Укажите имя эталона.");
@@ -94,9 +94,9 @@ public sealed partial class WebSession
         var todo = new List<StoredHost>();
         foreach (var h in hosts)
         {
-            if (h.IsWindows)
+            if (h.IsWindows || h.IsNetwork)
             {
-                rows.Add(new HostCompareRow { HostTitle = h.Config.Title, Error = "Windows — пропущен" });
+                rows.Add(new HostCompareRow { HostTitle = h.Config.Title, Error = h.IsNetwork ? "сетевое устройство — пропущено" : "Windows — пропущен" });
                 continue;
             }
             if (!CanOn(Perm.RunCheck, h))

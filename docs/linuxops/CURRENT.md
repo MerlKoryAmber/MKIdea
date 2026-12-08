@@ -1,9 +1,12 @@
 # LinuxOps — CURRENT
 
-**Версия:** 0.3.63
+**Версия:** 0.3.64
 
 ## Отложено
 - **LinuxOps Web** — начат в ветке `feature/linuxops-web`: 0.1.0 (ядро, Inventory, Actions, «Версии ПО» с CVE, «Обновить отмеченное», аудит) — `docs/linuxops.web/CURRENT.md`. Дальше нужен стенд — ВМ AlmaLinux 10 (2 vCPU, 4 ГБ, 40 ГБ) с доступом root по ключу. План — `docs/linuxops/PLAN-web.md`.
+
+## 0.3.64
+- Ядро общее с LinuxOps Web 0.7.36: в проверке CVE по NVD — прошивки сетевых устройств (Cisco IOS/IOS XE/NX-OS, F5 BIG-IP, Check Point Gaia), версии со скобками и в нижнем регистре. В настольной версии ничего не меняется: сетевых устройств в ней пока нет (ТЗ — `TASK-cursor-desktop-network-devices.md`).
 
 ## 0.3.63
 - Тёмная тема по умолчанию (не выбрана — тёмная, а не «как в Windows»); выбранная раньше остаётся. Общее с LinuxOps Web 0.7.33.

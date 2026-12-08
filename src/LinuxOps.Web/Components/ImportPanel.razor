@@ -6,7 +6,7 @@
         <div class="window-title">Импорт хостов из CSV</div>
         <div class="window-body">
             <div class="muted small" style="margin-bottom:8px">
-                Колонки: <b>имя; адрес; порт; тип; папка; логин</b>. Обязателен только адрес. Тип — linux (по умолчанию) или windows; порт по умолчанию 22 или 3389.
+                Колонки: <b>имя; адрес; порт; тип; папка; логин</b>. Обязателен только адрес. Тип — linux (по умолчанию), windows, cisco, f5/bigip, checkpoint/cp/gaia; порт по умолчанию 22 или 3389.
                 Папка — путь «Отдел А/Web», нет такой — будет создана. Хост с адресом, который уже есть, пропускается. Пароли и ключи — потом, кнопкой «Учётка SSH…».
             </div>
             <div class="wrap">
@@ -32,7 +32,7 @@
                         {
                             <tr class="@(r.Ok ? "" : "muted")">
                                 <td>@r.Line</td><td>@r.Name</td><td>@r.Host</td><td>@(r.Port > 0 ? r.Port : "")</td>
-                                <td>@(r.Windows ? "Windows" : "Linux")</td><td>@(r.Folder.Length > 0 ? r.Folder : "(корень)")</td><td>@r.User</td>
+                                <td>@KindLabel(r.Kind)</td><td>@(r.Folder.Length > 0 ? r.Folder : "(корень)")</td><td>@r.User</td>
                                 <td class="small @(r.Ok ? "ok-text" : "")">@(r.Ok ? "добавить" + (r.Note.Length > 0 ? " · " + r.Note : "") : r.Note)</td>
                             </tr>
                         }
@@ -58,6 +58,15 @@
     private bool _busy;
 
     private Task Close() => OnClose.InvokeAsync();
+
+    private static string KindLabel(string kind) => kind switch
+    {
+        "windows" => "Windows",
+        "net-cisco" => "Cisco",
+        "net-f5" => "F5",
+        "net-checkpoint" => "Check Point",
+        _ => "Linux"
+    };
 
     private async Task Pick(InputFileChangeEventArgs e)
     {

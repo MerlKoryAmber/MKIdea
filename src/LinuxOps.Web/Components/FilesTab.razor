@@ -10,7 +10,7 @@
             <div class="muted small" style="margin-top:2px">Двойной щелчок — открыть файлы хоста.</div>
         </div>
         <div class="scroll tree-wrap">
-            <HostTree S="S" @bind-Selected="_sel" Activated="Activate" Context="ShowMenu" Filter="h => !h.IsWindows" Empty="Хостов Linux нет." />
+            <HostTree S="S" @bind-Selected="_sel" Activated="Activate" Context="ShowMenu" Filter="h => !h.IsWindows && !h.IsNetwork" Empty="Хостов Linux нет." />
         </div>
     </section>
 
@@ -134,7 +134,7 @@
     /// <summary>Пришли сюда из меню другой вкладки («Открыть в …») — сразу открыть хост.</summary>
     protected override async Task OnAfterRenderAsync(bool first)
     {
-        if (!Active || S.OpenHost is not { } h || h.IsWindows) return;
+        if (!Active || S.OpenHost is not { } h || h.IsWindows || h.IsNetwork) return;
         S.OpenHost = null;
         _sel = h;
         StateHasChanged();

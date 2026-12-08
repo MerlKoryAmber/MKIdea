@@ -1,6 +1,6 @@
 # LinuxOps Web — CURRENT
 
-**Версия:** 0.7.34 · ветка `feature/linuxops-web` · план — `docs/linuxops/PLAN-web.md` · независимая проверка (Cursor) — `docs/linuxops.web/PLAN-cursor-verify.md` · установка — [INSTALL.md](INSTALL.md) · обзор — [README.md](README.md) · руководства (PDF) — [guide/](guide/)
+**Версия:** 0.7.36 · ветка `feature/linuxops-web` · план — `docs/linuxops/PLAN-web.md` · независимая проверка (Cursor) — `docs/linuxops.web/PLAN-cursor-verify.md` · установка — [INSTALL.md](INSTALL.md) · обзор — [README.md](README.md) · руководства (PDF) — [guide/](guide/)
 
 ## Замечания на исправление (сбор с 23.11.2026, к 0.7.9)
 Пункты 1–5 сделаны в 0.7.9 (см. ниже). Создание ключа и ручная смена — 0.7.11, без расписания.
@@ -40,6 +40,18 @@
 - **PowerCLI к живому vCenter** не проверен — в лабе vCenter нет; проверено: модуль грузится, `Connect-VIServer` уходит в сеть. Kerberos (вход без пароля) — по желанию, не делали.
 - **API:** меняющие действия через API не запускаются ни в каком режиме (решение 16). Ф7 (настольный LinuxOps через сервис) — не делаем.
 
+## 0.7.36 — тип хоста «сетевое устройство» (08.12.2026)
+Решения владельца — `TASK-cursor-network-devices-0.7.36.md`. Сделал Cursor, доводка и проверка — Claude.
+- **Тип хоста:** Cisco (IOS, IOS XE, NX-OS), F5 BIG-IP, Check Point Gaia (`DistroHint` `net-cisco|net-f5|net-checkpoint`). В окне «Хост» — тип и производитель, у Cisco — «Пароль enable» (секрет, не читается; делегат при смене адреса стирает). «Проверить подключение» показывает версию прошивки. Импорт CSV — `cisco`, `f5`/`bigip`, `checkpoint`/`cp`/`gaia`.
+- **Доступно:** терминал SSH с записью, доступ, перемещение, History, Sessions, Vulnerabilities, конфиги. **Недоступно:** опрос ОС, Actions, Files, Baseline, пользователи хоста, ключи, смена IP.
+- **Прошивка и CVE:** версия по SSH (`show version`, `tmsh show sys version` + `list sys provision`, `show version all`), CVE по NVD (`cpe:2.3:o:cisco:ios|ios_xe|nx-os`, `a:f5:big-ip_<модуль>`, `o:checkpoint:gaia_os`) в общем прогоне Vulnerabilities. Подсказка: NVD не учитывает Jumbo Hotfix Check Point и инженерные сборки F5.
+- **Конфиги:** право `net.config` (по папкам) — смотреть, сравнивать, скачивать, снимать; с этим правом без Inventory — «Конфигурация…» в меню хоста в Connections. Снимок — текст (`show running-config` / `tmsh list` / `show configuration`), хранится зашифрованным; новая версия — только если конфиг изменился (строки с датами и счётчиками не считаются). Расписание и срок (365 дн.) — ⚙ → «Конфиги устройств», «Снять сейчас» — у хоста и папки. Просмотр, сравнение и скачивание — в аудит.
+- **Надёжность снимка:** ответ устройства кончается только на точном приглашении и паузе — «#» и «>» в баннере и description его не обрывают. Ответ, не похожий на полный конфиг (ошибка, нет `end`/`hostname` у Cisco, не сходятся скобки F5, нет `set` у Check Point), не сохраняется — ошибка в панели и аудите. Cisco без уровня 15 — через `enable`; нет пароля — «Нужен уровень 15 или пароль enable».
+- **Правила папки:** тип «Сетевые устройства» — папку можно отдать делегату только под сетевое оборудование.
+- **Ядро:** NVD — части CPE `o:`, экранирование версий со скобками, версии Cisco в нижнем регистре (как в NVD). Настольная — 0.3.64.
+- **Лаба:** заглушки `tools/netstub/` — стенд, порты 2201–2203 (Cisco, F5, Check Point), и vm-188:2201 (Cisco). Демо: папка `Network devices (demo)` (+ `Delegated`), роли `Net configs (demo)`, `Net view (demo)`, `Net delegate (demo)`, пользователи AD `netcfg1`, `netview1`, `netdeleg1`.
+- **Тесты:** `src/LinuxOps.Web.Tests` — разбор вывода, нормализация, CPE, проверка полноты конфига, правила папки; живые против заглушек — при заданном `NETSTUB_HOST`.
+- Отчёты: `docs/agent_reports/linuxops.web-0.7.36/REPORT.md`, `VERIFY.md`.
 ## 0.7.35
 - **Терминал SSH: «сжатые» буквы** (владелец 08.12.2026, AlmaLinux: `systeᵐctl`, `ᴰebian`). Терминал рисует guacd на сервере LinuxOps шрифтом `monospace`; на минимальной установке моноширинного шрифта нет, fontconfig отдаёт Noto Sans, и широкие буквы сжимаются. Установщик (`guacd_font_ensure`): нет ни одного моноширинного (`fc-list :spacing=mono`) — ставит первый доступный из `google-noto-sans-mono-vf-fonts`, `dejavu-sans-mono-fonts`, `liberation-mono-fonts`, перезапускает guacd. Проверено на стенде: снял моноширинные шрифты — буквы поехали ровно как у владельца; после установки 0.7.35 шрифт поставлен, терминал ровный.
 

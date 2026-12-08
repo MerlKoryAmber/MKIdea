@@ -18,8 +18,49 @@ public sealed class StoredHost
     /// <summary>Метка хоста Windows (RDP) в DistroHint: хранится в той же таблице, дерево, папки и права — общие.</summary>
     public const string WindowsHint = "windows";
 
+    /// <summary>Префикс сетевого устройства в DistroHint: net-cisco, net-f5, net-checkpoint.</summary>
+    public const string NetPrefix = "net-";
+
     /// <summary>Хост Windows: только RDP; Actions, опрос, терминал и файлы его пропускают.</summary>
     public bool IsWindows => Config.DistroHint == WindowsHint;
+
+    /// <summary>Сетевое устройство (Cisco / F5 / Check Point): SSH-терминал, CVE прошивки, конфиги; без Actions/Files/опроса ОС.</summary>
+    public bool IsNetwork => (Config.DistroHint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Производитель: cisco / f5 / checkpoint (хвост после net-).</summary>
+    public string NetVendor => IsNetwork ? Config.DistroHint![NetPrefix.Length..].Trim().ToLowerInvariant() : "";
+
+    public bool HasEnable { get; set; }
+
+    public static string NetHint(string vendor) => NetPrefix + vendor.Trim().ToLowerInvariant();
+
+    public static string NetVendorLabel(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "Cisco",
+        "f5" => "F5 BIG-IP",
+        "checkpoint" => "Check Point",
+        _ => vendor
+    };
+
+    public static string NetLetter(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "C",
+        "f5" => "F",
+        "checkpoint" => "P",
+        _ => "N"
+    };
+
+    public static string NetColor(string vendor) => vendor.Trim().ToLowerInvariant() switch
+    {
+        "cisco" => "#049FD9",
+        "f5" => "#E4002B",
+        "checkpoint" => "#E97724",
+        _ => "#6B7C8F"
+    };
+
+    /// <summary>Подсказку дистрибутива с опроса не писать поверх windows / net-*.</summary>
+    public static bool DistroHintLocked(string? hint) =>
+        hint == WindowsHint || (hint ?? "").StartsWith(NetPrefix, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -87,6 +128,7 @@ public sealed partial class WebStore
         {
             h.HasPassword = kinds.Contains((h.Id, "password"));
             h.HasKey = kinds.Contains((h.Id, "key"));
+            h.HasEnable = kinds.Contains((h.Id, "enable"));
             h.KeyName = Setting(c, "keyname:" + h.Id) ?? "";
         }
         return list;
@@ -102,19 +144,19 @@ public sealed partial class WebStore
         return set;
     }
 
-    /// <summary>Сохранить хост. password / key: null — не менять, "" — убрать.</summary>
-    public void SaveHost(StoredHost h, string? password = null, string? key = null, string? keyName = null) =>
-        SaveHosts([(h, h.Config, password, key, keyName)]);
+    /// <summary>Сохранить хост. password / key / enable: null — не менять, "" — убрать.</summary>
+    public void SaveHost(StoredHost h, string? password = null, string? key = null, string? keyName = null, string? enable = null) =>
+        SaveHosts([(h, h.Config, password, key, keyName, enable)]);
 
     /// <summary>
     /// Несколько хостов одной транзакцией: либо все, либо ни одного. Пишется переданный cfg;
     /// в памяти (h.Config, HasPassword, HasKey) — только после commit.
     /// </summary>
-    public void SaveHosts(IReadOnlyList<(StoredHost H, HostConfig Cfg, string? Password, string? Key, string? KeyName)> items)
+    public void SaveHosts(IReadOnlyList<(StoredHost H, HostConfig Cfg, string? Password, string? Key, string? KeyName, string? Enable)> items)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
-        foreach (var (h, cfg, password, key, keyName) in items)
+        foreach (var (h, cfg, password, key, keyName, enable) in items)
         {
             var clean = new HostConfig
             {
@@ -129,9 +171,10 @@ public sealed partial class WebStore
                 SetSecret(c, h.Id, "key", key);
                 SetSetting(c, "keyname:" + h.Id, key.Length == 0 ? "" : keyName ?? "");
             }
+            if (enable is not null) SetSecret(c, h.Id, "enable", enable);
         }
         tx.Commit();
-        foreach (var (h, cfg, password, key, keyName) in items)
+        foreach (var (h, cfg, password, key, keyName, enable) in items)
         {
             if (!ReferenceEquals(h.Config, cfg))
             {
@@ -140,8 +183,13 @@ public sealed partial class WebStore
             }
             if (password is not null) h.HasPassword = password.Length > 0;
             if (key is not null) { h.HasKey = key.Length > 0; h.KeyName = key.Length == 0 ? "" : keyName ?? ""; }
+            if (enable is not null) h.HasEnable = enable.Length > 0;
         }
     }
+
+    /// <summary>Совместимость со старыми вызовами без enable.</summary>
+    public void SaveHosts(IReadOnlyList<(StoredHost H, HostConfig Cfg, string? Password, string? Key, string? KeyName)> items) =>
+        SaveHosts(items.Select(x => (x.H, x.Cfg, x.Password, x.Key, x.KeyName, (string?)null)).ToList());
 
     /// <summary>
     /// Только признак дистрибутива (опрос, Dry-run). Не пишет хост целиком: копия окна могла устареть —
@@ -160,6 +208,9 @@ public sealed partial class WebStore
         Exec(c, "DELETE FROM secrets WHERE owner=$id", ("$id", id));
         // имя ключа, отметка и ошибка смены ключа службы (0.7.11–0.7.12) — иначе остаются в базе после хоста
         Exec(c, "DELETE FROM settings WHERE key IN ($n, $a, $e)", ("$n", "keyname:" + id), ("$a", "keyat:" + id), ("$e", "keyerr:" + id));
+        EnsureNetConfigs();
+        Exec(c, "DELETE FROM net_configs WHERE host_id=$id", ("$id", id));
+        Exec(c, "DELETE FROM settings WHERE key IN ($le, $ls)", ("$le", "netcfg.err:" + id), ("$ls", "netcfg.errat:" + id));
     }
 
     /// <summary>Закрытый ключ службы (0.7.23). Не секрет входа хоста.</summary>

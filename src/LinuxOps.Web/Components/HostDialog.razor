@@ -1,49 +1,84 @@
-@* Окно «Хост» — как HostEditWindow; ключ не путь на ПК, а файл, загруженный в хранилище сервиса. *@
+@* Окно «Хост» — Linux или сетевое устройство; ключ не путь на ПК, а файл в хранилище сервиса. *@
 
 <div class="window-body">
-    <div class="lbl">Имя</div>
-    <input class="input" @bind="_name" />
-    <div class="lbl">Host / IP</div>
-    <input class="input" @bind="_host" />
-    <div class="row" style="gap:12px">
-        <div style="width:120px">
-            <div class="lbl">Port</div>
-            <input class="input" @bind="_port" />
-        </div>
-        <div class="grow">
-            <div class="lbl">User</div>
-            <input class="input" @bind="_user" />
-        </div>
+    <div class="lbl">Тип</div>
+    <div class="row" style="gap:14px;margin-bottom:8px;flex-wrap:wrap">
+        <label class="check"><input type="radio" name="htype" checked="@(_kind == "linux")" @onchange='_ => SetKind("linux")' disabled="@_kindLocked" /> Linux</label>
+        <label class="check"><input type="radio" name="htype" checked="@(_kind == "windows")" @onchange='_ => SetKind("windows")' disabled="@_kindLocked" /> Windows</label>
+        <label class="check"><input type="radio" name="htype" checked="@(_kind == "network")" @onchange='_ => SetKind("network")' disabled="@_kindLocked" /> Сетевое устройство</label>
     </div>
-    <div class="lbl">Auth</div>
-    <select class="input" @bind="_auth">
-        <option value="Key">Key</option>
-        <option value="Password">Password</option>
-    </select>
-    <div class="lbl">Ключ SSH (Key)</div>
-    <div class="row" style="gap:8px">
-        <div class="input grow readonly ell" title="Закрытый ключ хранится в сервисе зашифрованным">@KeyText</div>
-        <label class="btn file-btn" style="width:90px">Файл…<InputFile OnChange="PickKey" style="display:none" /></label>
-        @if (_keyState == "has" || _key is { Length: > 0 })
+    @if (_kind == "windows")
+    {
+        <div class="muted small" style="margin-bottom:8px">Для Windows откройте «+ Хост Windows» — RDP без SSH-учётки.</div>
+    }
+    else
+    {
+        @if (_kind == "network")
         {
-            <button class="btn" style="width:90px" @onclick="RemoveKey">Убрать</button>
+            <div class="lbl">Производитель</div>
+            <select class="input" @bind="_vendor">
+                <option value="cisco">Cisco (IOS / IOS XE / NX-OS)</option>
+                <option value="f5">F5 BIG-IP</option>
+                <option value="checkpoint">Check Point Gaia</option>
+            </select>
         }
-    </div>
-    <div class="lbl">Пароль (Password)</div>
-    <input class="input" type="password" autocomplete="new-password" placeholder="@(_hasPassword ? "задан — пусто оставит как есть" : "")" @bind="_password" />
-    @if (_hasPassword)
-    {
-        <label class="check small" style="margin-top:4px"><input type="checkbox" @bind="_dropPassword" /> убрать сохранённый пароль</label>
+        <div class="lbl">Имя</div>
+        <input class="input" @bind="_name" />
+        <div class="lbl">Host / IP</div>
+        <input class="input" @bind="_host" />
+        <div class="row" style="gap:12px">
+            <div style="width:120px">
+                <div class="lbl">Port</div>
+                <input class="input" @bind="_port" />
+            </div>
+            <div class="grow">
+                <div class="lbl">User</div>
+                <input class="input" @bind="_user" />
+            </div>
+        </div>
+        <div class="lbl">Auth</div>
+        <select class="input" @bind="_auth">
+            <option value="Key">Key</option>
+            <option value="Password">Password</option>
+        </select>
+        <div class="lbl">Ключ SSH (Key)</div>
+        <div class="row" style="gap:8px">
+            <div class="input grow readonly ell" title="Закрытый ключ хранится в сервисе зашифрованным">@KeyText</div>
+            <label class="btn file-btn" style="width:90px">Файл…<InputFile OnChange="PickKey" style="display:none" /></label>
+            @if (_keyState == "has" || _key is { Length: > 0 })
+            {
+                <button class="btn" style="width:90px" @onclick="RemoveKey">Убрать</button>
+            }
+        </div>
+        <div class="lbl">Пароль (Password)</div>
+        <input class="input" type="password" autocomplete="new-password" placeholder="@(_hasPassword ? "задан — пусто оставит как есть" : "")" @bind="_password" />
+        @if (_hasPassword)
+        {
+            <label class="check small" style="margin-top:4px"><input type="checkbox" @bind="_dropPassword" /> убрать сохранённый пароль</label>
+        }
+        @if (_kind == "network" && _vendor == "cisco")
+        {
+            <div class="lbl">Пароль enable (необязательно)</div>
+            <input class="input" type="password" autocomplete="new-password" placeholder="@(_hasEnable ? "задан — пусто оставит как есть" : "нужен, если учётка ниже уровня 15")" @bind="_enable" />
+            <div class="muted small" style="margin:2px 0 6px">Для снимка running-config, если учётка не в privilege 15.</div>
+            @if (_hasEnable)
+            {
+                <label class="check small"><input type="checkbox" @bind="_dropEnable" /> убрать сохранённый enable</label>
+            }
+        }
+        @if (_kind == "linux")
+        {
+            <label class="check" style="margin:10px 0"><input type="checkbox" @bind="_sudo" /> Выполнять через sudo</label>
+        }
+        @if (_policy.Length > 0)
+        {
+            <div class="muted small" style="margin:4px 0 8px">@_policy</div>
+        }
+        <div class="row" style="gap:10px">
+            <button class="btn" @onclick="Test" disabled="@_testing">Проверить подключение</button>
+            <span class="small @(_testOk ? "ok-text" : "muted")">@_testText</span>
+        </div>
     }
-    <label class="check" style="margin:10px 0"><input type="checkbox" @bind="_sudo" /> Выполнять через sudo</label>
-    @if (_policy.Length > 0)
-    {
-        <div class="muted small" style="margin:4px 0 8px">@_policy</div>
-    }
-    <div class="row" style="gap:10px">
-        <button class="btn" @onclick="Test" disabled="@_testing">Проверить подключение</button>
-        <span class="small @(_testOk ? "ok-text" : "muted")">@_testText</span>
-    </div>
     @if (_error.Length > 0)
     {
         <div class="error">@_error</div>
@@ -51,15 +86,16 @@
 </div>
 <div class="window-buttons">
     <button class="btn" style="width:100px" @onclick="() => D.Result.TrySetResult(null)">Отмена</button>
-    <button class="btn primary" style="width:120px" @onclick="Ok">Сохранить</button>
+    <button class="btn primary" style="width:120px" @onclick="Ok" disabled="@(_kind == "windows")">Сохранить</button>
 </div>
 
 @code {
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
     [Parameter, EditorRequired] public UiDialog D { get; set; } = null!;
 
-    private string _name = "", _host = "", _port = "22", _user = "root", _auth = "Key", _password = "", _error = "", _testText = "", _policy = "";
-    private bool _sudo = true, _hasPassword, _dropPassword, _testing, _testOk;
+    private string _name = "", _host = "", _port = "22", _user = "root", _auth = "Key", _password = "", _enable = "", _error = "", _testText = "", _policy = "";
+    private string _kind = "linux", _vendor = "cisco";
+    private bool _sudo = true, _hasPassword, _dropPassword, _hasEnable, _dropEnable, _testing, _testOk, _kindLocked;
     private string? _key, _keyName;
     private string _keyState = "none"; // none | has | removed
 
@@ -71,8 +107,38 @@
         _auth = c.Auth == "Password" ? "Password" : "Key";
         _sudo = c.UseSudo;
         _hasPassword = h.HasPassword;
+        _hasEnable = h.HasEnable;
         if (h.HasKey) { _keyState = "has"; _keyName = h.KeyName; }
         _policy = S.PolicyHint(c.FolderId);
+        var existing = S.Hosts.Any(x => x.Id == h.Id);
+        if (h.IsNetwork || (c.DistroHint ?? "").StartsWith(StoredHost.NetPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            _kind = "network";
+            _vendor = string.IsNullOrWhiteSpace(h.NetVendor)
+                ? ((c.DistroHint ?? "").Length > StoredHost.NetPrefix.Length ? c.DistroHint![StoredHost.NetPrefix.Length..] : "cisco")
+                : h.NetVendor;
+            if (string.IsNullOrWhiteSpace(_vendor)) _vendor = "cisco";
+            _sudo = false;
+            _kindLocked = existing;
+        }
+        else if (h.IsWindows)
+        {
+            _kind = "windows";
+            _kindLocked = true;
+        }
+        else if (existing)
+        {
+            _kind = "linux";
+            _kindLocked = true;
+        }
+    }
+
+    private void SetKind(string k)
+    {
+        if (_kindLocked) return;
+        _kind = k;
+        if (k == "network") { _sudo = false; if (_port is "22" or "") _port = "22"; }
+        if (k == "linux" && string.IsNullOrWhiteSpace(_user)) _user = "root";
     }
 
     private string KeyText => _key is { Length: > 0 } ? $"загружен: {_keyName}"
@@ -105,12 +171,17 @@
     {
         cfg = new HostConfig();
         _error = "";
+        if (_kind == "windows") { _error = "Для Windows используйте «+ Хост Windows»."; return false; }
         if (string.IsNullOrWhiteSpace(_host) || string.IsNullOrWhiteSpace(_user)) { _error = "Нужны Host и User."; return false; }
         if (!int.TryParse(_port.Trim(), out var port) || port is <= 0 or > 65535) { _error = "Port — число 1…65535."; return false; }
+        var hint = _kind == "network" ? StoredHost.NetHint(_vendor) : "";
         cfg = new HostConfig
         {
             Name = _name.Trim(), Host = _host.Trim(), Port = port, Username = _user.Trim(),
-            Auth = _auth == "Password" ? "Password" : "PrivateKey", UseSudo = _sudo, IsSelected = false
+            Auth = _auth == "Password" ? "Password" : "PrivateKey",
+            UseSudo = _kind == "linux" && _sudo,
+            DistroHint = hint,
+            IsSelected = false
         };
         return true;
     }
@@ -124,6 +195,9 @@
 
     private string? PasswordChange => _password.Length > 0 ? _password : _dropPassword ? "" : null;
     private string? KeyChange => _key is { Length: > 0 } ? _key : _keyState == "removed" ? "" : null;
+    private string? EnableChange => _kind == "network" && _vendor == "cisco"
+        ? (_enable.Length > 0 ? _enable : _dropEnable ? "" : null)
+        : null;
 
     private async Task Test()
     {
@@ -131,7 +205,7 @@
         _testing = true;
         _testText = "подключение…";
         StateHasChanged();
-        var (ok, text) = await S.TestConnect(D.Host!, cfg, PasswordChange, KeyChange);
+        var (ok, text) = await S.TestConnect(D.Host!, cfg, PasswordChange, KeyChange, EnableChange);
         _testOk = ok;
         _testText = text;
         _testing = false;
@@ -140,6 +214,6 @@
     private void Ok()
     {
         if (!TryRead(out var cfg)) return;
-        D.Result.TrySetResult(new HostEdit { Config = cfg, Password = PasswordChange, Key = KeyChange, KeyName = _keyName });
+        D.Result.TrySetResult(new HostEdit { Config = cfg, Password = PasswordChange, Key = KeyChange, KeyName = _keyName, Enable = EnableChange });
     }
 }

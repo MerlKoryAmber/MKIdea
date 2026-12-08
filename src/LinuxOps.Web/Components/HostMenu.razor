@@ -12,9 +12,14 @@
             {
                 <button @onclick="() => Do(NewTab)" disabled="@(!CanSession(h))" title="Ещё один сеанс к этому хосту — отдельной вкладкой">Новая вкладка с этим хостом</button>
             }
-            @if (!h.IsWindows)
+            @if (!h.IsWindows && !h.IsNetwork)
             {
                 <button @onclick='() => Do(() => Go("ssh", h))' disabled="@(!S.CanOn(Perm.FilesRead, h))">Открыть в SSH Files</button>
+            }
+            @if (h.IsNetwork && S.CanOn(Perm.NetConfig, h))
+            {
+                @* право net.config без Inventory: конфиги — отсюда *@
+                <button @onclick="() => Do(() => _netCfg = h)">Конфигурация…</button>
             }
         }
         else
@@ -24,8 +29,13 @@
         }
     </div>
 }
+@if (_netCfg is { } nc)
+{
+    <NetConfigPanel S="S" Host="nc" OnClose="() => _netCfg = null" />
+}
 
 @code {
+    private StoredHost? _netCfg;
     [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
     /// <summary>terminal | ssh — на какой вкладке меню.</summary>
     [Parameter, EditorRequired] public string Here { get; set; } = "";

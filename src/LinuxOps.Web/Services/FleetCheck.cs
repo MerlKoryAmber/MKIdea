@@ -88,39 +88,67 @@ public sealed class FleetCheck(WebStore store, HostLocks locks, AuditLog audit, 
         {
             var check = ActionCatalog.LoadAll().FirstOrDefault(a => a.Id == VersionsCheck.ActionId)
                         ?? throw new InvalidOperationException("нет действия «Версии ПО»");
-            var hosts = store.LoadHosts().Where(h => !h.IsWindows).ToList();
-            if (hosts.Count == 0) { Finish(who, "хостов Linux нет"); return; }
+            var all = store.LoadHosts().Where(h => !h.IsWindows).ToList();
+            var linux = all.Where(h => !h.IsNetwork).ToList();
+            var nets = all.Where(h => h.IsNetwork).ToList();
+            if (all.Count == 0) { Finish(who, "хостов Linux/сетевых нет"); return; }
 
-            var keys = hosts.GroupBy(h => HostLocks.Key(h.Config.Host, h.Config.Port), StringComparer.OrdinalIgnoreCase)
+            var keys = all.GroupBy(h => HostLocks.Key(h.Config.Host, h.Config.Port), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
             got = locks.TryLock(keys.Keys, who, "Версии ПО (проверка уязвимостей)", out var busy);
-            var free = hosts.Where(h => got.Contains(HostLocks.Key(h.Config.Host, h.Config.Port), StringComparer.OrdinalIgnoreCase)).ToList();
-            audit.Write(who, "проверка уязвимостей: начата", $"хостов {free.Count}" + (busy.Count > 0 ? $", заняты: {string.Join(", ", busy.Select(b => b.Key))}" : ""));
+            var freeLinux = linux.Where(h => got.Contains(HostLocks.Key(h.Config.Host, h.Config.Port), StringComparer.OrdinalIgnoreCase)).ToList();
+            var freeNet = nets.Where(h => got.Contains(HostLocks.Key(h.Config.Host, h.Config.Port), StringComparer.OrdinalIgnoreCase)).ToList();
+            audit.Write(who, "проверка уязвимостей: начата",
+                $"Linux {freeLinux.Count}, сетевых {freeNet.Count}" + (busy.Count > 0 ? $", заняты: {string.Join(", ", busy.Select(b => b.Key))}" : ""));
 
-            var map = new Dictionary<HostConfig, StoredHost>();
-            var connect = free.Select(h => { var c = store.ForConnect(h); map[c] = h; return c; }).ToList();
             int ok = 0, fail = 0;
             var failed = new List<string>();
-            var progress = new SyncProgress<PlanProgress>(p =>
+
+            if (freeLinux.Count > 0)
             {
-                if (p.Row is not { } row) return;
-                StoredHost? stored = null;
-                if (p.Host is not null) map.TryGetValue(p.Host, out stored);
-                if (row.Versions is { } vr && stored is not null)
+                var map = new Dictionary<HostConfig, StoredHost>();
+                var connect = freeLinux.Select(h => { var c = store.ForConnect(h); map[c] = h; return c; }).ToList();
+                var progress = new SyncProgress<PlanProgress>(p =>
                 {
-                    store.SaveFleet(FleetSnapshot.From(stored, vr, who));
+                    if (p.Row is not { } row) return;
+                    StoredHost? stored = null;
+                    if (p.Host is not null) map.TryGetValue(p.Host, out stored);
+                    if (row.Versions is { } vr && stored is not null)
+                    {
+                        store.SaveFleet(FleetSnapshot.From(stored, vr, who));
+                        ok++;
+                    }
+                    else if (row.Status == "FAIL")
+                    {
+                        fail++;
+                        failed.Add(row.Title.Split(" · ")[0]);
+                    }
+                });
+                var args = new Dictionary<string, string> { [VersionsCheck.ActionId + ":" + VersionsCheck.ViaPcParam] = viaServer ? "да" : "нет" };
+                var result = await new PlanRunner().RunAsync(connect, new[] { check }, false, progress, ct, args);
+                if (result.History.Count > 0) store.AppendHistory(result.History, who);
+            }
+
+            foreach (var h in freeNet)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var cfg = store.ForConnect(h);
+                    var vr = await Task.Run(() => Net.NetFirmwareCheck.Run(cfg, h.NetVendor, ct), ct);
+                    store.SaveFleet(Net.NetFirmwareCheck.ToFleet(h, vr, who, vr.Os.GetValueOrDefault("") ?? ""));
                     ok++;
                 }
-                else if (row.Status == "FAIL")
+                catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     fail++;
-                    failed.Add(row.Title.Split(" · ")[0]);
+                    failed.Add(h.Config.Title);
+                    log.LogWarning(ex, "проверка прошивки {Host}", h.Config.Title);
                 }
-            });
-            var args = new Dictionary<string, string> { [VersionsCheck.ActionId + ":" + VersionsCheck.ViaPcParam] = viaServer ? "да" : "нет" };
-            var result = await new PlanRunner().RunAsync(connect, new[] { check }, false, progress, ct, args);
-            if (result.History.Count > 0) store.AppendHistory(result.History, who);
-            Finish(who, $"проверено {ok} из {free.Count}" + (fail > 0 ? $", ошибки: {string.Join(", ", failed.Distinct())}" : "")
+            }
+
+            var freeCount = freeLinux.Count + freeNet.Count;
+            Finish(who, $"проверено {ok} из {freeCount}" + (fail > 0 ? $", ошибки: {string.Join(", ", failed.Distinct())}" : "")
                         + (busy.Count > 0 ? $", заняты: {busy.Count}" : ""));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

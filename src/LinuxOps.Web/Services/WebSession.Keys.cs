@@ -23,7 +23,7 @@ public sealed partial class WebSession
         if (!SshKeyPlace.LoginOk(login))
             return [new("", "Задайте логин службы в ⚙ → «Ключи SSH».", false)];
 
-        var list = hosts.Where(h => !h.IsWindows && Hosts.Contains(h)).ToList();
+        var list = hosts.Where(h => !h.IsWindows && !h.IsNetwork && Hosts.Contains(h)).ToList();
         if (list.Count == 0) return [new("", "Не выбрано ни одного хоста Linux.", false)];
         if (!(Can(Perm.HostsEdit) || Can(Perm.InvHosts)))
         {

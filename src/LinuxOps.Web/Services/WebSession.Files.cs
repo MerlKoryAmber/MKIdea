@@ -14,6 +14,11 @@ public sealed partial class WebSession
     /// <summary>Подключиться по SFTP к хосту (ключ хоста — как в Actions). null — отказ, причина — в Notice.</summary>
     public async Task<SftpBrowser?> OpenFiles(StoredHost h)
     {
+        if (h.IsWindows || h.IsNetwork)
+        {
+            ShowNotice(h.IsNetwork ? "SSH Files — только для хостов Linux (не для сетевых устройств)." : "SSH Files — только для хостов Linux.");
+            return null;
+        }
         if (!AllowedOn(Perm.FilesRead, h, "файлы")) return null;
         var cfg = _store.ForConnect(h);
         WebPrompts.Channel.Value = Prompts;

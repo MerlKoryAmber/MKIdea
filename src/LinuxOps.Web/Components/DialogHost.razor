@@ -79,6 +79,7 @@
                             <div style="margin-bottom:4px">Типы хостов</div>
                             <label class="check"><input type="checkbox" checked="@(d.Values.GetValueOrDefault("kind_linux") == "1")" @onchange='e => d.Values["kind_linux"] = (bool)e.Value! ? "1" : "0"' /> Linux</label>
                             <label class="check"><input type="checkbox" checked="@(d.Values.GetValueOrDefault("kind_windows") == "1")" @onchange='e => d.Values["kind_windows"] = (bool)e.Value! ? "1" : "0"' /> Windows</label>
+                            <label class="check"><input type="checkbox" checked="@(d.Values.GetValueOrDefault("kind_network") == "1")" @onchange='e => d.Values["kind_network"] = (bool)e.Value! ? "1" : "0"' /> Сетевые устройства</label>
                         }
                         @if (d.Hint.Length > 0)
                         {
@@ -149,6 +150,7 @@
             };
             if (d.Values.GetValueOrDefault("kind_linux") == "1") policy.Kinds.Add(FolderPolicy.KindLinux);
             if (d.Values.GetValueOrDefault("kind_windows") == "1") policy.Kinds.Add(FolderPolicy.KindWindows);
+            if (d.Values.GetValueOrDefault("kind_network") == "1") policy.Kinds.Add(FolderPolicy.KindNetwork);
         }
         d.Result.TrySetResult(new FolderEdit { Name = name, Policy = policy, PolicyEdited = policyEdited });
     }
