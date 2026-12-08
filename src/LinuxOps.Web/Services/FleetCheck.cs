@@ -137,10 +137,8 @@ public sealed class FleetCheck(WebStore store, HostLocks locks, AuditLog audit, 
                 {
                     var cfg = store.ForConnect(h);
                     var vr = await Task.Run(() => NetFirmwareCheck.Run(cfg, h.NetVendor, ct), ct);
+                    // сводка уже начинается с прошивки и версии, полное имя (с Jumbo и т. п.) — в строке «Прошивка: …»
                     var snap = FleetSnapshot.From(h, vr, who);
-                    var osLabel = vr.Os.GetValueOrDefault("") ?? "";
-                    if (osLabel.Length > 0)
-                        snap.Summary = snap.Summary.Length > 0 ? osLabel + " · " + snap.Summary : osLabel;
                     store.SaveFleet(snap);
                     ok++;
                 }
