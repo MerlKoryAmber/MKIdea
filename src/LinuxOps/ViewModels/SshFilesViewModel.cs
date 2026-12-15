@@ -642,8 +642,12 @@ public partial class SshFilesViewModel : ObservableObject, IDisposable
 
         var files = plan.Count(p => !p.Dir);
         var total = Math.Max(1, plan.Where(p => !p.Dir).Sum(p => p.Size));
-        if (!ConfirmTransfer("Загрузить на сервер", plan.Count(p => !p.Dir), total, targetDir, roots.Count, plan.Count(p => p.Dir)))
-            return;
+        var bytes = plan.Where(p => !p.Dir).Sum(p => p.Size);
+        var chosen = ConfirmTransfer(true, roots.Select(r => Path.GetFileName(r.TrimEnd('\\'))).ToList(),
+            roots.Count == 1 && Directory.Exists(roots[0]), files, bytes, targetDir, plan.Count(p => p.Dir));
+        if (chosen is null) return;
+        var newTarget = chosen != targetDir;
+        targetDir = chosen;
 
         using var cts = StartTransfer();
         var done = 0L;
@@ -656,6 +660,12 @@ public partial class SshFilesViewModel : ObservableObject, IDisposable
         await _io.WaitAsync();
         try
         {
+            // папку назначения поправили в окне — её может ещё не быть
+            if (newTarget)
+                await TryOrRoot(
+                    () => Task.Run(() => sftp.EnsureDirectory(targetDir)),
+                    "mkdir -p -- \"$LINUXOPS_P\"", new() { ["LINUXOPS_P"] = targetDir });
+
             foreach (var item in plan)
             {
                 cts.Token.ThrowIfCancellationRequested();
@@ -751,10 +761,20 @@ public partial class SshFilesViewModel : ObservableObject, IDisposable
 
         var files = plan.Count(p => !p.IsDirectory);
         var total = Math.Max(1, plan.Where(p => !p.IsDirectory).Sum(p => p.Size));
-        if (!ConfirmTransfer("Скачать на компьютер", files, total, targetDir, roots.Count, plan.Count(p => p.IsDirectory)))
+        TransferStatus = "";
+        var chosen = ConfirmTransfer(false, roots.Select(r => r.Name).ToList(), roots.Count == 1 && roots[0].IsDirectory,
+            files, plan.Where(p => !p.IsDirectory).Sum(p => p.Size), targetDir, plan.Count(p => p.IsDirectory));
+        if (chosen is null)
         {
             _io.Release();
-            TransferStatus = "";
+            return;
+        }
+        targetDir = chosen;
+        try { Directory.CreateDirectory(targetDir); }
+        catch (Exception ex)
+        {
+            _io.Release();
+            AppDialog.Info(OwnerWin(), $"Папка {targetDir} не создана: {ex.Message}", "Скачивание");
             return;
         }
 
@@ -831,14 +851,24 @@ public partial class SshFilesViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool ConfirmTransfer(string title, int files, long bytes, string target, int roots, int dirs)
+    /// <summary>Окно «Копировать … в:» как в WinSCP (на любое копирование, пока не сняли галкой). null — отмена, иначе папка назначения.</summary>
+    private string? ConfirmTransfer(bool upload, IReadOnlyList<string> rootNames, bool singleIsDir, int files, long bytes, string target, int dirs)
     {
-        // Один файл — без лишнего вопроса, как в WinSCP с выключенным подтверждением.
-        if (files <= 1 && dirs == 0) return true;
-        var text = $"{title}: {files} файл(ов), {FileEntry.FormatSize(bytes)}" +
-                   (dirs > 0 ? $", папок: {dirs}" : "") + $"\nКуда: {target}";
-        return AppDialog.Confirm(OwnerWin(), text, title);
+        if (!DefaultsStore.ConfirmCopy) return target;
+        string what;
+        if (rootNames.Count == 1 && !singleIsDir) what = $"файл «{rootNames[0]}» ({FileEntry.FormatSize(bytes)})";
+        else if (rootNames.Count == 1) what = $"папку «{rootNames[0]}» ({files} {Plural(files, "файл", "файла", "файлов")}, {FileEntry.FormatSize(bytes)})";
+        else
+        {
+            what = $"{files} {Plural(files, "файл", "файла", "файлов")}";
+            if (dirs > 0) what += $" и {dirs} {Plural(dirs, "папку", "папки", "папок")}";
+            what += $" ({FileEntry.FormatSize(bytes)})";
+        }
+        return FileDialogs.AskCopy(OwnerWin(), upload, what, target);
     }
+
+    private static string Plural(int n, string one, string few, string many)
+        => (n % 10 == 1 && n % 100 != 11) ? one : (n % 10 is >= 2 and <= 4 && n % 100 is < 12 or > 14) ? few : many;
 
     private OverwriteChoice AskOverwrite(string target, string existing, string incoming, bool many)
         => FileDialogs.AskOverwrite(OwnerWin(), target, existing, incoming, many);

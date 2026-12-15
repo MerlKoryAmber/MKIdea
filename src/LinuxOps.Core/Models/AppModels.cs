@@ -171,6 +171,8 @@ public sealed class AppDefaults
     public string NetConfigPath { get; set; } = "";
     /// <summary>Срок хранения снимков (дней). Последняя версия хоста не удаляется.</summary>
     public int NetConfigRetentionDays { get; set; } = 365;
+    /// <summary>SSH Files: окно «Копировать … в:» перед каждой передачей (как в WinSCP). Снимается галкой в самом окне.</summary>
+    public bool ConfirmCopy { get; set; } = true;
 }
 
 /// <summary>Хост Windows в Inventory — подключение по RDP во вкладке «Подключения». Пароль не хранится.</summary>

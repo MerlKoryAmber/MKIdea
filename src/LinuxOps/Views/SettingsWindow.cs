@@ -66,6 +66,15 @@ public static class SettingsWindow
         };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
         root.Children.Add(hint);
+        var confirmCopy = new CheckBox
+        {
+            Content = "Спрашивать перед копированием (как в WinSCP)",
+            ToolTip = "Окно «Копировать … в:» перед каждой передачей в SSH Files: папку назначения можно поправить",
+            IsChecked = DefaultsStore.ConfirmCopy,
+            Margin = new Thickness(0, -8, 0, 18)
+        };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(confirmCopy, "SetConfirmCopy");
+        root.Children.Add(confirmCopy);
         browse.Click += (_, _) =>
         {
             var dlg = new OpenFileDialog { Filter = "Программы (*.exe)|*.exe|Все файлы|*.*", Title = "Редактор для F4" };
@@ -138,6 +147,7 @@ public static class SettingsWindow
         ok.Click += (_, _) =>
         {
             DefaultsStore.F4Editor = editor.Text;
+            DefaultsStore.ConfirmCopy = confirmCopy.IsChecked == true;
             var path = netPath.Text.Trim().TrimEnd('\\', '/');
             var def = Path.Combine(DefaultsStore.AppDirectory, "netconfigs");
             DefaultsStore.NetConfigPath = string.Equals(path, def, StringComparison.OrdinalIgnoreCase) ? "" : path;

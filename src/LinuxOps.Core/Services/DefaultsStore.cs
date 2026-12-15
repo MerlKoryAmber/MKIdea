@@ -161,6 +161,17 @@ public static class DefaultsStore
         }
     }
 
+    public static bool ConfirmCopy
+    {
+        get => Load().ConfirmCopy;
+        set
+        {
+            var defaults = Load();
+            defaults.ConfirmCopy = value;
+            Write(defaults);
+        }
+    }
+
     public static int NetConfigRetentionDays
     {
         get

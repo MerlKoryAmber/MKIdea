@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -46,6 +47,72 @@ public static class FileDialogs
         window.Content = panel;
         window.ShowDialog();
         return choice;
+    }
+
+    /// <summary>
+    /// «Копировать … в:» перед передачей, как в WinSCP: что копируем, папка назначения (можно поправить),
+    /// «Больше не спрашивать». null — отмена; иначе папка назначения.
+    /// </summary>
+    public static string? AskCopy(Window owner, bool upload, string what, string target)
+    {
+        string? result = null;
+        var window = NewWindow(owner, upload ? "Загрузить на сервер" : "Скачать на компьютер", 560);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(window, "CopyDialog");
+        var root = new StackPanel { Margin = new Thickness(16) };
+        root.Children.Add(new TextBlock
+        {
+            Text = $"Копировать {what} {(upload ? "в папку на сервере" : "в папку на компьютере")}:",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
+        });
+
+        var pathRow = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var box = new TextBox { Text = target, Height = 28, VerticalContentAlignment = VerticalAlignment.Center };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(box, "CopyTarget");
+        if (!upload)
+        {
+            var browse = new Button { Content = "Обзор…", MinWidth = 90, Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 2, 10, 2) };
+            browse.Click += (_, _) =>
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog { InitialDirectory = Directory.Exists(box.Text.Trim()) ? box.Text.Trim() : target };
+                if (dlg.ShowDialog(window) == true) box.Text = dlg.FolderName;
+            };
+            DockPanel.SetDock(browse, Dock.Right);
+            pathRow.Children.Add(browse);
+        }
+        pathRow.Children.Add(box);
+        root.Children.Add(pathRow);
+
+        var noAsk = new CheckBox { Content = "Больше не спрашивать (вернуть — ⚙ Настройки)", Margin = new Thickness(0, 0, 0, 14) };
+        System.Windows.Automation.AutomationProperties.SetAutomationId(noAsk, "CopyNoAsk");
+        root.Children.Add(noAsk);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var ok = new Button { Content = "Копировать", MinWidth = 110, Padding = new Thickness(10, 4, 10, 4), IsDefault = true };
+        var cancel = new Button { Content = "Отмена", MinWidth = 90, Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4), IsCancel = true };
+        ok.Click += (_, _) =>
+        {
+            var t = box.Text.Trim();
+            if (t.Length == 0)
+            {
+                AppDialog.Info(window, "Укажите папку назначения.", window.Title);
+                return;
+            }
+            if (upload ? !t.StartsWith('/') : !Path.IsPathFullyQualified(t))
+            {
+                AppDialog.Info(window, upload ? "Папка на сервере — полный путь от корня: /home/user/…" : "Папка на компьютере — полный путь: C:\\…", window.Title);
+                return;
+            }
+            if (noAsk.IsChecked == true) DefaultsStore.ConfirmCopy = false;
+            result = upload ? (t.Length > 1 ? t.TrimEnd('/') : t) : t.TrimEnd('\\', '/') + (t.Length <= 3 ? "\\" : "");
+            window.DialogResult = true;
+        };
+        row.Children.Add(ok);
+        row.Children.Add(cancel);
+        root.Children.Add(row);
+        window.Content = root;
+        window.Loaded += (_, _) => { box.Focus(); box.CaretIndex = box.Text.Length; };
+        window.ShowDialog();
+        return result;
     }
 
     /// <summary>Права (rwx и восьмерично), владелец:группа, рекурсивно для папок.</summary>
