@@ -38,7 +38,7 @@ public sealed class FleetSnapshot
             .OrderByDescending(i => i.CveLevel == "now").ThenByDescending(i => i.Severity == "bad").ThenByDescending(i => i.SecurityUpdate)
             .Select(i => new FleetItem(i.WhereText, i.ProductText, i.Version, i.Update, i.SecurityUpdate, i.CveText,
                 string.Join(", ", i.Cves.Select(c => c.Id)),
-                i.CveFailed ? $"CVE не проверены — база не ответила · {i.StateText}" : i.StateText,
+                i.CveFailed ? $"CVE не проверены — {i.CveFailShort} · {i.StateText}" : i.StateText,
                 i.CveLevel == "now" ? "bad" : i.Severity))
             .ToList()
     };

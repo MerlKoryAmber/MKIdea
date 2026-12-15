@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         Inventory.DataContext = inventory;
         History.DataContext = _history;
         PowerShell.DataContext = _ps;
+        ProjectsTab.DataContext = new ProjectsViewModel(session) { Owner = () => this };
         Ssh.Init(session);
         Terminal.Init(session);
         // F9 с папкой — новая вкладка терминала в этой папке; без папки — вкладка хоста (своя или новая).
@@ -72,7 +73,7 @@ public partial class MainWindow : Window
         if (_modeSwitching) return;
         if (ChipInventory.IsChecked == true || ChipActions.IsChecked == true ||
             ChipSsh.IsChecked == true || ChipTerminal.IsChecked == true || ChipPowerShell.IsChecked == true ||
-            ChipHistory.IsChecked == true)
+            ChipHistory.IsChecked == true || ChipProjects.IsChecked == true)
             return;
         _modeSwitching = true;
         ((ToggleButton)sender).IsChecked = true;
@@ -88,6 +89,7 @@ public partial class MainWindow : Window
         ChipTerminal.IsChecked = mode == "terminal";
         ChipPowerShell.IsChecked = mode == "powershell";
         ChipHistory.IsChecked = mode == "history";
+        ChipProjects.IsChecked = mode == "projects";
         _modeSwitching = false;
 
         Inventory.Visibility = mode == "inventory" ? Visibility.Visible : Visibility.Collapsed;
@@ -96,6 +98,7 @@ public partial class MainWindow : Window
         Terminal.Visibility = mode == "terminal" ? Visibility.Visible : Visibility.Collapsed;
         PowerShell.Visibility = mode == "powershell" ? Visibility.Visible : Visibility.Collapsed;
         History.Visibility = mode == "history" ? Visibility.Visible : Visibility.Collapsed;
+        ProjectsTab.Visibility = mode == "projects" ? Visibility.Visible : Visibility.Collapsed;
         var actions = mode == "actions";
         FooterBar.Visibility = actions ? Visibility.Visible : Visibility.Collapsed;
         ActionsFooter.Visibility = actions ? Visibility.Visible : Visibility.Collapsed;

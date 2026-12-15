@@ -55,7 +55,7 @@
                                 else if (i.CveFailed)
                                 {
                                     <span class="sbadge sev-warn" title="@i.CveTooltip">не проверены</span>
-                                    <div class="note" title="@i.CveNote">база не ответила</div>
+                                    <div class="note" title="@i.CveNote">@i.CveFailShort</div>
                                 }
                                 else if (i.CveLevel == "none" && i.CveNote.Length > 0)
                                 {

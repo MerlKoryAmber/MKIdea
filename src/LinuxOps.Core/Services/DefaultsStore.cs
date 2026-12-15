@@ -172,6 +172,33 @@ public static class DefaultsStore
         }
     }
 
+    /// <summary>Токен GitHub для «Проектов»: в файле — зашифрован DPAPI, отсюда — расшифрованный. Не расшифровался (другая учётка) — пусто.</summary>
+    public static string GitHubToken
+    {
+        get
+        {
+            var t = Unprotect(Load().GitHubToken).Trim();
+            return t.StartsWith(PasswordPrefix, StringComparison.Ordinal) ? "" : t;
+        }
+        set
+        {
+            var defaults = Load();
+            defaults.GitHubToken = Protect((value ?? "").Trim());
+            Write(defaults);
+        }
+    }
+
+    public static List<LinuxOps.Services.Projects.ProjectConfig> Projects
+    {
+        get => Load().Projects;
+        set
+        {
+            var defaults = Load();
+            defaults.Projects = value;
+            Write(defaults);
+        }
+    }
+
     public static int NetConfigRetentionDays
     {
         get

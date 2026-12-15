@@ -118,15 +118,16 @@ public static partial class CveCheck
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
-                    item.SetCve("none", new List<CveHit>(), $"не уложились в {Budget.TotalMinutes:0} мин", true);
+                    item.SetCve("none", new List<CveHit>(), TimeoutText(ctx), true);
                 }
             }
             await Releases(r, ctx);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            ctx.Errors.Add($"не уложились в {Budget.TotalMinutes:0} мин");
-            foreach (var i in r.Items.Where(i => i.CveLevel.Length == 0)) i.SetCve("none", new List<CveHit>(), "не уложились по времени", true);
+            var why = TimeoutText(ctx);
+            ctx.Errors.Add(why);
+            foreach (var i in r.Items.Where(i => i.CveLevel.Length == 0)) i.SetCve("none", new List<CveHit>(), why, true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -641,11 +642,27 @@ public static partial class CveCheck
         foreach (var chunk in need.Chunk(60))
         {
             var url = "https://api.first.org/data/v1/epss?cve=" + string.Join(",", chunk) + "&limit=100";
+            var src = SourceName(url);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var ok = false;
+            ctx.InFlight.AddOrUpdate(src, 1, (_, n) => n + 1);
             try
             {
-                using var resp = await Http.GetAsync(url, ctx.Token);
-                resp.EnsureSuccessStatusCode();
-                using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ctx.Token));
+                string text;
+                try
+                {
+                    using var resp = await Http.GetAsync(url, ctx.Token);
+                    resp.EnsureSuccessStatusCode();
+                    text = await resp.Content.ReadAsStringAsync(ctx.Token);
+                    ok = true;
+                }
+                finally
+                {
+                    ctx.InFlight.AddOrUpdate(src, 0, (_, n) => Math.Max(0, n - 1));
+                    if (!ok && ctx.Token.IsCancellationRequested) ctx.CutOff[src] = 0;
+                    ctx.Account(src, sw.Elapsed.TotalSeconds, !ok);
+                }
+                using var doc = JsonDocument.Parse(text);
                 foreach (var d in doc.RootElement.GetProperty("data").EnumerateArray())
                 {
                     if (double.TryParse(Str(d, "epss"), NumberStyles.Float, CultureInfo.InvariantCulture, out var e))
@@ -660,7 +677,7 @@ public static partial class CveCheck
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ctx.Token.IsCancellationRequested)
             {
-                ctx.Errors.Add($"EPSS не получен ({Reason(ex)}) — срочность по KEV и оценке");
+                ctx.Errors.Add($"EPSS не получен ({Reason(ex)}, api.first.org) — срочность по KEV и оценке");
                 break;
             }
         }
@@ -669,13 +686,59 @@ public static partial class CveCheck
 
     // ---------- загрузка с кэшем ----------
 
-    private sealed class Ctx(CancellationToken token)
+    internal sealed class Ctx(CancellationToken token)
     {
         public CancellationToken Token { get; } = token;
         public ConcurrentBag<string> Errors { get; } = new();
         public ConcurrentBag<DateTime> Stale { get; } = new();
         public HashSet<string>? KevSet { get; set; }
+
+        /// <summary>Сколько запросов и времени ушло на каждую базу (по сети, без кэша) — чтобы сказать, кого ждали.</summary>
+        public ConcurrentDictionary<string, (int Count, double Seconds, int Failed)> Spent { get; } = new(StringComparer.Ordinal);
+        /// <summary>Запросы, которые идут прямо сейчас (база → число): на них и кончилось время.</summary>
+        public ConcurrentDictionary<string, int> InFlight { get; } = new(StringComparer.Ordinal);
+        /// <summary>Базы, чьи запросы оборвал общий лимит времени.</summary>
+        public ConcurrentDictionary<string, byte> CutOff { get; } = new(StringComparer.Ordinal);
+
+        public void Account(string source, double seconds, bool failed) =>
+            Spent.AddOrUpdate(source, (1, seconds, failed ? 1 : 0), (_, v) => (v.Count + 1, v.Seconds + seconds, v.Failed + (failed ? 1 : 0)));
     }
+
+    /// <summary>Понятное имя базы по адресу запроса.</summary>
+    internal static string SourceName(string url)
+    {
+        var host = Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : url;
+        return host switch
+        {
+            "services.nvd.nist.gov" => "NVD (services.nvd.nist.gov)",
+            "api.osv.dev" => "OSV.dev (api.osv.dev)",
+            "access.redhat.com" => "Red Hat (access.redhat.com)",
+            "www.cisa.gov" => "CISA KEV (www.cisa.gov)",
+            "api.first.org" => "EPSS (api.first.org)",
+            _ => host
+        };
+    }
+
+    /// <summary>
+    /// «Не уложились в N мин»: кого ждали в этот момент и на кого ушло больше всего времени. Для NVD без ключа —
+    /// подсказка: без ключа NVD отдаёт не чаще запроса в 6,5 с.
+    /// </summary>
+    internal static string TimeoutText(Ctx ctx)
+    {
+        var parts = new List<string>();
+        var waiting = ctx.InFlight.Where(kv => kv.Value > 0).Select(kv => kv.Key).Concat(ctx.CutOff.Keys).Distinct().OrderBy(k => k, StringComparer.Ordinal).ToList();
+        if (waiting.Count > 0) parts.Add("ждали ответа от " + string.Join(", ", waiting));
+        var top = ctx.Spent.OrderByDescending(kv => kv.Value.Seconds).Take(3)
+            .Select(kv => $"{kv.Key} — {kv.Value.Count} запр., {Dur(kv.Value.Seconds)}" + (kv.Value.Failed > 0 ? $", без ответа {kv.Value.Failed}" : "")).ToList();
+        if (top.Count > 0) parts.Add("дольше всего: " + string.Join("; ", top));
+        var nvdBusy = waiting.Any(w => w.StartsWith("NVD", StringComparison.Ordinal))
+                      || ctx.Spent.OrderByDescending(kv => kv.Value.Seconds).FirstOrDefault().Key?.StartsWith("NVD", StringComparison.Ordinal) == true;
+        if (nvdBusy && NvdKey.Length == 0)
+            parts.Add("без ключа NVD — не чаще 1 запроса в 6,5 с; ключ (бесплатный, nvd.nist.gov/developers/request-an-api-key): переменная LINUXOPS_NVD_API_KEY или файл LinuxOps.nvd-key.txt рядом с настройками");
+        return $"не уложились в {Budget.TotalMinutes:0} мин" + (parts.Count > 0 ? ": " + string.Join("; ", parts) : "");
+    }
+
+    private static string Dur(double s) => s >= 90 ? $"{s / 60:0.#} мин".Replace(',', '.') : $"{s:0} с";
 
     private sealed record Fetched(string? Body, string Error);
 
@@ -694,11 +757,16 @@ public static partial class CveCheck
         }
 
         string error;
+        var source = SourceName(url);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var ok = false;
+        ctx.InFlight.AddOrUpdate(source, 1, (_, n) => n + 1);
         try
         {
             var body = nvd ? await GetNvd(url, ctx.Token)
                 : postBody is not null ? await PostText(url, postBody, ctx.Token)
                 : await GetText(url, ctx.Token);
+            ok = true;
             // ответ не JSON (страница прокси, ошибка шлюза с кодом 200) — это сбой связи, в кэш на сутки не класть
             if (!IsJson(body)) throw new IOException("ответ базы не JSON (прокси или страница ошибки)");
             try
@@ -711,7 +779,14 @@ public static partial class CveCheck
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ctx.Token.IsCancellationRequested)
         {
-            error = Reason(ex);
+            // куда не достучались — в самом тексте ошибки
+            error = $"{Reason(ex)} ({(Uri.TryCreate(url, UriKind.Absolute, out var u) ? u.Host : url)})";
+        }
+        finally
+        {
+            ctx.InFlight.AddOrUpdate(source, 0, (_, n) => Math.Max(0, n - 1));
+            if (!ok && ctx.Token.IsCancellationRequested) ctx.CutOff[source] = 0;
+            ctx.Account(source, sw.Elapsed.TotalSeconds, !ok);
         }
 
         if (fi.Exists)

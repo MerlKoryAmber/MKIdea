@@ -173,6 +173,10 @@ public sealed class AppDefaults
     public int NetConfigRetentionDays { get; set; } = 365;
     /// <summary>SSH Files: окно «Копировать … в:» перед каждой передачей (как в WinSCP). Снимается галкой в самом окне.</summary>
     public bool ConfirmCopy { get; set; } = true;
+    /// <summary>Вкладка «Проекты»: репозитории GitHub и их развёртывания.</summary>
+    public List<LinuxOps.Services.Projects.ProjectConfig> Projects { get; set; } = new();
+    /// <summary>Токен GitHub (только чтение) — зашифрован DPAPI («dpapi:…»).</summary>
+    public string GitHubToken { get; set; } = "";
 }
 
 /// <summary>Хост Windows в Inventory — подключение по RDP во вкладке «Подключения». Пароль не хранится.</summary>

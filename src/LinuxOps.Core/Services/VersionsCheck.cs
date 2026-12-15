@@ -107,6 +107,21 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     };
 
     private string Src(string sep) => CveSource.Length > 0 ? sep + "источник: " + CveSource : "";
+
+    /// <summary>Коротко, кто не ответил: «не дождались NVD (services.nvd.nist.gov)» / «нет ответа: api.osv.dev» — для ячейки таблицы.</summary>
+    public string CveFailShort
+    {
+        get
+        {
+            if (!CveFailed) return "";
+            var m = System.Text.RegularExpressions.Regex.Match(CveNote, @"ждали ответа от ([^;]+)");
+            if (m.Success) return "не дождались: " + m.Groups[1].Value.Trim();
+            var hosts = System.Text.RegularExpressions.Regex.Matches(CveNote, @"\(([a-z0-9.-]+\.[a-z]{2,})\)")
+                .Select(x => x.Groups[1].Value).Distinct().ToList();
+            if (hosts.Count > 0) return "нет ответа: " + string.Join(", ", hosts);
+            return CveNote.Length > 0 ? CveNote : "база не ответила";
+        }
+    }
 }
 
 public sealed class ContainerInfo
@@ -161,11 +176,28 @@ public sealed class VersionReport
             var text = now.Count > 0 ? "Закрыть сейчас: " + string.Join(", ", now)
                 : failed.Count == 0 ? "CVE: срочного нет"
                 : Items.Any(i => i.CveLevel == "ok") ? "CVE: среди проверенных срочного нет" : "CVE: не проверены";
-            if (failed.Count > 0) text += " · не проверены (база не ответила): " + string.Join(", ", failed);
+            if (failed.Count > 0) text += $" · не проверены (нет ответа: {FailedSources()}): " + string.Join(", ", failed);
             else if (CveStale is { } st) text += $" (база не ответила — часть данных из кэша от {st:dd.MM HH:mm})";
             else if (CveErrors.Length > 0) text += " (не все базы ответили)";
             return text;
         }
+    }
+
+    /// <summary>Какие базы не ответили — по всем непроверенным строкам: «NVD (services.nvd.nist.gov), endoflife.date».</summary>
+    string FailedSources()
+    {
+        var parts = Items.Where(i => i.CveFailed)
+            .SelectMany(i =>
+            {
+                var s = i.CveFailShort;
+                foreach (var p in new[] { "не дождались: ", "нет ответа: " })
+                    if (s.StartsWith(p, StringComparison.Ordinal)) return s[p.Length..].Split(", ");
+                return new[] { "база не ответила" };
+            })
+            .Select(x => x.Trim()).Where(x => x.Length > 0).Distinct().ToList();
+        // голый адрес не повторять, если он уже есть в «NVD (адрес)»
+        parts = parts.Where(p => !parts.Any(o => o != p && o.Contains("(" + p + ")"))).ToList();
+        return string.Join(", ", parts);
     }
 
     /// <summary>Сколько разных CVE «закрыть сейчас» (на хосте и в каждом контейнере отдельно; PHP и PHP-FPM с общими CVE — один раз).</summary>
@@ -689,7 +721,7 @@ public static class VersionsCheck
                 if (i.CveLevel == "now")
                     foreach (var c in i.Cves) sb.AppendLine("      ! " + c.Line);
                 else if (i.CveFailed)
-                    sb.AppendLine("      ? CVE не проверены — база не ответила: " + i.CveNote);
+                    sb.AppendLine("      ? CVE не проверены — " + (i.CveNote.Length > 0 ? i.CveNote : i.CveFailShort));
             }
             sb.AppendLine();
         }

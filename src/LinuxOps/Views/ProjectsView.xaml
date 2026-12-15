@@ -1,0 +1,180 @@
+<UserControl x:Class="LinuxOps.Views.ProjectsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AutomationProperties.AutomationId="ProjectsView">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolVis"/>
+    <Style x:Key="HideEmpty" TargetType="TextBlock">
+      <Style.Triggers>
+        <Trigger Property="Text" Value="">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+  <Grid Margin="24,18">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="300"/>
+      <ColumnDefinition Width="12"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <!-- список проектов -->
+    <Border Style="{StaticResource Surface}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource SurfaceHeader}">
+          <StackPanel>
+            <TextBlock Text="Проекты" Style="{StaticResource SectionTitle}"/>
+            <TextBlock Text="Репозитории GitHub: уязвимости и что обновить." Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,0,0"/>
+          </StackPanel>
+        </Border>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="10,6,10,10">
+          <Button Content="+ Проект" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="96" Margin="0,0,6,6"
+                  Command="{Binding AddCommand}" AutomationProperties.AutomationId="ProjAdd"
+                  ToolTip="Выбрать репозитории из доступных вам на GitHub"/>
+          <Button Content="Проверить все" Style="{StaticResource Btn}" Height="28" MinWidth="110" Margin="0,0,6,6"
+                  Command="{Binding CheckAllCommand}" AutomationProperties.AutomationId="ProjCheckAll"/>
+          <Button Content="Убрать" Style="{StaticResource Btn}" Height="28" MinWidth="70" Margin="0,0,6,6"
+                  Command="{Binding RemoveCommand}" AutomationProperties.AutomationId="ProjRemove"
+                  ToolTip="Убрать из списка (в репозитории ничего не меняется)"/>
+        </WrapPanel>
+        <ListBox ItemsSource="{Binding Projects}" SelectedItem="{Binding Selected, Mode=TwoWay}" Margin="6,6,6,0"
+                 Background="Transparent" BorderThickness="0" HorizontalContentAlignment="Stretch"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.AutomationId="ProjList">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <DockPanel Margin="0,4" AutomationProperties.Name="{Binding Repo}">
+                <Border x:Name="Bar" DockPanel.Dock="Left" Width="4" CornerRadius="2" Background="#4A5A6B" Margin="0,0,8,0"/>
+                <StackPanel>
+                  <TextBlock Text="{Binding Repo}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}"/>
+                  <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding DeploysText}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                             Style="{StaticResource HideEmpty}"/>
+                </StackPanel>
+              </DockPanel>
+              <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Severity}" Value="ok"><Setter TargetName="Bar" Property="Background" Value="#1A6B62"/></DataTrigger>
+                <DataTrigger Binding="{Binding Severity}" Value="warn"><Setter TargetName="Bar" Property="Background" Value="#B08A2E"/></DataTrigger>
+                <DataTrigger Binding="{Binding Severity}" Value="bad"><Setter TargetName="Bar" Property="Background" Value="#C04A4A"/></DataTrigger>
+              </DataTemplate.Triggers>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- отчёт по выбранному -->
+    <Border Grid.Column="2" Style="{StaticResource Surface}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource SurfaceHeader}">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <Button Content="Развёртывания…" Style="{StaticResource Btn}" Height="28" MinWidth="120" Margin="0,0,6,0"
+                      Command="{Binding DeploysCommand}" AutomationProperties.AutomationId="ProjDeploys"
+                      ToolTip="Где проект развёрнут: хост и контейнер или папка — чтобы сверить, что стоит на самом деле"/>
+              <Button Content="Стоп" Style="{StaticResource Btn}" Height="28" MinWidth="70" Margin="0,0,6,0"
+                      Command="{Binding CancelCommand}" AutomationProperties.AutomationId="ProjCancel"/>
+              <Button Content="Проверить" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="110"
+                      Command="{Binding CheckCommand}" AutomationProperties.AutomationId="ProjCheck"/>
+            </StackPanel>
+            <StackPanel Margin="0,0,12,0">
+              <TextBlock Text="{Binding Header}" Style="{StaticResource SectionTitle}" TextTrimming="CharacterEllipsis"
+                         AutomationProperties.AutomationId="ProjHeader"/>
+              <TextBlock Text="{Binding SourceText}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,0,0"
+                         TextWrapping="Wrap" AutomationProperties.AutomationId="ProjSource"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+
+        <StackPanel DockPanel.Dock="Top" Margin="14,8,14,4">
+          <TextBlock Text="{Binding Summary}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="ProjSummary"/>
+          <TextBlock Text="{Binding DeploysText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,3,0,0"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="ProjDeploysText"/>
+          <TextBlock Text="{Binding ProblemsText}" FontSize="11.5" Foreground="#D9A441" TextWrapping="Wrap" Margin="0,3,0,0"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="ProjProblems"/>
+          <DockPanel Margin="0,6,0,0" LastChildFill="False">
+            <CheckBox DockPanel.Dock="Left" Content="только требующие внимания" IsChecked="{Binding OnlyIssues}"
+                      AutomationProperties.AutomationId="ProjOnlyIssues"
+                      ToolTip="Уязвимые, устаревшие, образы без поддержки и пакеты без закреплённой версии"/>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="12" Foreground="{DynamicResource MutedBrush}"
+                       AutomationProperties.AutomationId="ProjStatus"/>
+          </DockPanel>
+        </StackPanel>
+
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="6"/>
+            <RowDefinition Height="140" MinHeight="60"/>
+          </Grid.RowDefinitions>
+          <ListView ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem, Mode=TwoWay}" Margin="8,0,8,0"
+                    Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    AutomationProperties.AutomationId="ProjItems">
+            <ListView.View>
+              <GridView>
+                <GridViewColumn Header="Пакет" Width="330">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <TextBlock Text="{Binding NameText}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding NameText}"/>
+                        <TextBlock Text="{Binding SubText}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Where}"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Версия" Width="120">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding VersionText}" FontFamily="{StaticResource MonoFont}" Foreground="{DynamicResource TextBrush}"
+                                 TextTrimming="CharacterEllipsis" ToolTip="{Binding VersionText}"/>
+                    </DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Состояние" Width="320">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                      <StackPanel>
+                        <Border x:Name="StateBadge" Background="#4A5A6B" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left">
+                          <TextBlock Text="{Binding StateText}" Foreground="White" FontSize="11" TextTrimming="CharacterEllipsis" ToolTip="{Binding StateText}"/>
+                        </Border>
+                        <TextBlock x:Name="NoteLine" Text="{Binding Note}" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,2,0,0"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Note}"/>
+                      </StackPanel>
+                      <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Severity}" Value="ok"><Setter TargetName="StateBadge" Property="Background" Value="#1A6B62"/></DataTrigger>
+                        <DataTrigger Binding="{Binding Severity}" Value="warn"><Setter TargetName="StateBadge" Property="Background" Value="#7A5A1E"/></DataTrigger>
+                        <DataTrigger Binding="{Binding Severity}" Value="bad"><Setter TargetName="StateBadge" Property="Background" Value="#8C3A3A"/></DataTrigger>
+                        <DataTrigger Binding="{Binding Note}" Value=""><Setter TargetName="NoteLine" Property="Visibility" Value="Collapsed"/></DataTrigger>
+                      </DataTemplate.Triggers>
+                    </DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Уязвимости" Width="130">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                      <StackPanel Visibility="{Binding HasVulns, Converter={StaticResource BoolVis}}" ToolTip="{Binding VulnTooltip}"
+                                  ToolTipService.ShowDuration="60000">
+                        <Border Background="#8C3A3A" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left">
+                          <TextBlock Text="{Binding VulnText}" Foreground="White" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                        <TextBlock Text="{Binding VulnTop}" FontSize="11" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+              </GridView>
+            </ListView.View>
+          </ListView>
+          <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource MutedBrush}" FontSize="13" Margin="16,24" TextWrapping="Wrap"
+                     HorizontalAlignment="Left" VerticalAlignment="Top" Style="{StaticResource HideEmpty}" IsHitTestVisible="False"
+                     AutomationProperties.AutomationId="ProjEmpty"/>
+          <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent"/>
+          <TextBox Grid.Row="2" Style="{StaticResource LogBox}" Text="{Binding Details, Mode=OneWay}" Margin="8,0,8,8" TextWrapping="Wrap" HorizontalScrollBarVisibility="Disabled"
+                   AutomationProperties.AutomationId="ProjDetails"/>
+        </Grid>
+      </DockPanel>
+    </Border>
+  </Grid>
+</UserControl>
