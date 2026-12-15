@@ -8,6 +8,7 @@ public static class Perm
 {
     public const string HostsView = "hosts.view";     // видеть хосты и детали
     public const string FleetView = "fleet.view";     // вкладка «Уязвимости»: версии ПО и CVE по своим хостам
+    public const string FleetAccept = "fleet.accept"; // Vulnerabilities: отметка «Не касается нас» с причиной (принять риск)
     public const string RunCheck = "run.check";       // опрос и Dry-run (только чтение на хостах)
     public const string RunApply = "run.apply";       // «Применить», «Обновить отмеченное», «Добавить пользователя»
     public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
@@ -34,6 +35,7 @@ public static class Perm
     {
         (HostsView, "Видеть хосты и детали"),
         (FleetView, "Vulnerabilities: версии ПО и CVE по своим хостам"),
+        (FleetAccept, "Vulnerabilities: отмечать «Не касается нас» (принять риск, с причиной)"),
         (RunCheck, "Опрос и Dry-run (только чтение на хостах)"),
         (RunApply, "Применять: изменения на хостах, обновления, пользователи"),
         (Actions, "Вкладка Actions: каталог, план, запуск"),
@@ -72,7 +74,7 @@ public static class Perm
 
     public static string Short(string id) => id switch
     {
-        HostsView => "просмотр", FleetView => "уязвимости", RunCheck => "Dry-run", RunApply => "Применить",
+        HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить",
         Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",

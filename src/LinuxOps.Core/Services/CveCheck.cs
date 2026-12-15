@@ -9,7 +9,7 @@ using System.Text.RegularExpressions;
 
 namespace LinuxOps.Services;
 
-/// <summary>Незакрытая CVE продукта, которую надо закрыть сейчас (Level = now).</summary>
+/// <summary>Незакрытая CVE продукта: Level = now — закрыть сейчас; plan — срочная по оценке, но программа недоступна из сети.</summary>
 public sealed record CveHit(string Id, double Score, bool Network, bool Kev, double? Epss, string Level, string Fix, string Title)
 {
     public string ScoreText => Score > 0 ? Score.ToString("0.0", CultureInfo.InvariantCulture) : "—";
@@ -112,9 +112,15 @@ public static partial class CveCheck
                 try
                 {
                     var ev = await task;
-                    var hits = ev.Hits.Select(h => h with { Fix = WithRepoUpdate(h, ev, item) }).ToList();
+                    // до программы не достать из сети (не запущена, только 127.0.0.1, порты контейнера закрыты) — в план;
+                    // атакуемые на практике (KEV) — всё равно сейчас. Разбор общий (memo), понижение — по месту.
+                    var hits = ev.Hits.Select(h => h with
+                    {
+                        Fix = WithRepoUpdate(h, ev, item),
+                        Level = h.Level == "now" && !h.Kev && item.NotExposed ? "plan" : h.Level
+                    }).ToList();
                     var failed = ev.Error.Length > 0 && hits.Count == 0;
-                    item.SetCve(failed ? "none" : hits.Count == 0 ? "ok" : "now", hits, ev.Error, failed);
+                    item.SetCve(failed ? "none" : hits.Count == 0 ? "ok" : hits.Any(h => h.Level == "now") ? "now" : "plan", hits, ev.Error, failed);
                 }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {

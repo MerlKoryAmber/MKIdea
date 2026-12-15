@@ -68,7 +68,7 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
 
     // ---------- сверка CVE (CveCheck) ----------
 
-    /// <summary>now — закрыть сейчас, plan — в план, ok — срочных нет, none — не сверялось; пусто — сверку не запускали.</summary>
+    /// <summary>now — закрыть сейчас, plan — срочные по оценке, но недоступен из сети (кроме KEV), ok — срочных нет, none — не сверялось; пусто — сверку не запускали.</summary>
     public string CveLevel { get; private set; } = "";
     public List<CveHit> Cves { get; private set; } = new();
     /// <summary>Почему не сверялось или что не удалось.</summary>
@@ -90,16 +90,38 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Выпуск новее в той же ветке у разработчика (endoflife.date) — для контейнеров и собранного вручную.</summary>
     public string Latest { get; set; } = "";
 
+    // ---------- доступность из сети (VersionsExposure) ----------
+
+    /// <summary>
+    /// net — доступен из сети (слушает внешний адрес, порты контейнера проброшены, через прокси или соседний контейнер);
+    /// local — запущен, но слушает только 127.0.0.1 / ничего; off — не запущен; closed — порты контейнера наружу не проброшены;
+    /// unknown — не определить (нет прав, библиотека); пусто — не проверялось (прошивка, старый отчёт).
+    /// </summary>
+    public string Exposure { get; set; } = "";
+    /// <summary>Пояснение: «не запущен», «слушает только 127.0.0.1:5432», «через соседний контейнер web».</summary>
+    public string ExposureText { get; set; } = "";
+    /// <summary>Из сети недоступен — срочные CVE (кроме атакуемых, KEV) уходят в план.</summary>
+    public bool NotExposed => Exposure is "off" or "local" or "closed";
+
+    /// <summary>CVE «закрыть сейчас» и «в план» (понижены: недоступен из сети).</summary>
+    public List<CveHit> NowCves => Cves.Where(c => c.Level == "now").ToList();
+    public List<CveHit> PlanCves => Cves.Where(c => c.Level == "plan").ToList();
+
     /// <summary>Плашка — только когда есть что закрыть сейчас.</summary>
-    public string CveText => CveLevel == "now" ? $"{Cves.Count} CVE" : "";
+    public string CveText => CveLevel == "now" ? $"{NowCves.Count} CVE" : "";
 
     /// <summary>Под плашкой — самая опасная.</summary>
-    public string CveTop => CveLevel == "now" && Cves.Count > 0 ? Cves[0].Id : "";
+    public string CveTop => CveLevel == "now" && NowCves.Count > 0 ? NowCves[0].Id : "";
+
+    /// <summary>Плашка «в план»: срочные по оценке, но программа недоступна из сети.</summary>
+    public string PlanText => PlanCves.Count > 0 ? $"{PlanCves.Count} CVE в план" : "";
 
     /// <summary>По строке на CVE; не сверялось — почему.</summary>
     public string CveTooltip => CveLevel switch
     {
-        "now" => string.Join("\n", Cves.Select(c => c.Line)) + Src("\n"),
+        "now" => string.Join("\n", NowCves.Select(c => c.Line))
+                 + (PlanCves.Count > 0 ? $"\nв план ({ExposureText}):\n" + string.Join("\n", PlanCves.Select(c => c.Line)) : "") + Src("\n"),
+        "plan" => $"В план — {ExposureText}:\n" + string.Join("\n", PlanCves.Select(c => c.Line)) + Src("\n"),
         "ok" => "Срочных CVE нет" + Src(" · "),
         "none" when CveFailed => "CVE не проверены: " + CveNote + Src(" · "),
         "none" when CveNote.Length > 0 => "CVE не сверялись: " + CveNote,
@@ -131,6 +153,10 @@ public sealed class ContainerInfo
     public string Runtime { get; init; } = "";
     /// <summary>exec — проверено изнутри; env — по переменным образа; tag — по тегу; none — не определено.</summary>
     public string Mode { get; init; } = "";
+    /// <summary>Порты как в «docker ps»: «0.0.0.0:443->443/tcp, 5432/tcp».</summary>
+    public string Ports { get; init; } = "";
+    /// <summary>Сети контейнера через запятую; «host» — сеть хоста.</summary>
+    public string Networks { get; init; } = "";
 }
 
 public sealed class VersionReport
@@ -147,6 +173,18 @@ public sealed class VersionReport
     public List<ContainerInfo> Containers { get; } = new();
     public int StoppedContainers { get; set; }
     public List<string> ContainerErrors { get; } = new();
+
+    // ---------- доступность из сети (VersionsExposure) ----------
+    /// <summary>Кто слушает сеть на хосте: адрес из ss и программа (/proc/PID/exe).</summary>
+    public List<(string Addr, string Exe)> Listeners { get; } = new();
+    /// <summary>Под каким uid смотрели ss; пусто — ss нет.</summary>
+    public string ListenUid { get; set; } = "";
+    /// <summary>Запущенные программы из найденных: место ("" — хост) → пути.</summary>
+    public Dictionary<string, HashSet<string>> Running { get; } = new(StringComparer.Ordinal);
+    /// <summary>Под каким uid смотрели процессы: место → uid.</summary>
+    public Dictionary<string, string> ProcUid { get; } = new(StringComparer.Ordinal);
+    /// <summary>Путь программы → куда ведёт (readlink -f): (место, путь) → путь.</summary>
+    public Dictionary<(string, string), string> Resolved { get; } = new();
 
     public int BadCount => Items.Count(i => i.Severity == "bad" || i.CveLevel == "now");
     public int WarnCount => Items.Count(i => i.Severity == "warn");
@@ -168,14 +206,20 @@ public sealed class VersionReport
             if (CveOff || !CveDone) return "";
             // «Закрыть сейчас: nginx — 1, PHP — 4, nginx в web — 4»; php и php-fpm из одной сборки — одной записью
             var now = Items.Where(i => i.CveLevel == "now")
-                .GroupBy(i => (i.Container, Cves: string.Join(",", i.Cves.Select(c => c.Id))))
-                .Select(g => $"{string.Join("/", g.Select(i => i.ProductText).Distinct())}{(g.Key.Container.Length > 0 ? $" в {g.Key.Container}" : "")} — {g.First().Cves.Count}")
+                .GroupBy(i => (i.Container, Cves: string.Join(",", i.NowCves.Select(c => c.Id))))
+                .Select(g => $"{string.Join("/", g.Select(i => i.ProductText).Distinct())}{(g.Key.Container.Length > 0 ? $" в {g.Key.Container}" : "")} — {g.First().NowCves.Count}")
+                .ToList();
+            // срочные по оценке, но до программы не достать из сети: «в план: nginx — 5 (не запущен)»
+            var plan = Items.Where(i => i.PlanCves.Count > 0)
+                .GroupBy(i => (i.Container, Cves: string.Join(",", i.PlanCves.Select(c => c.Id))))
+                .Select(g => $"{string.Join("/", g.Select(i => i.ProductText).Distinct())}{(g.Key.Container.Length > 0 ? $" в {g.Key.Container}" : "")} — {g.First().PlanCves.Count} ({g.First().ExposureText})")
                 .ToList();
             var failed = Items.Where(i => i.CveFailed)
                 .Select(i => i.ProductText + (i.Container.Length > 0 ? $" в {i.Container}" : "")).Distinct().ToList();
             var text = now.Count > 0 ? "Закрыть сейчас: " + string.Join(", ", now)
                 : failed.Count == 0 ? "CVE: срочного нет"
-                : Items.Any(i => i.CveLevel == "ok") ? "CVE: среди проверенных срочного нет" : "CVE: не проверены";
+                : Items.Any(i => i.CveLevel is "ok" or "plan") ? "CVE: среди проверенных срочного нет" : "CVE: не проверены";
+            if (plan.Count > 0) text += " · в план, из сети не достать: " + string.Join(", ", plan);
             if (failed.Count > 0) text += $" · не проверены (нет ответа: {FailedSources()}): " + string.Join(", ", failed);
             else if (CveStale is { } st) text += $" (база не ответила — часть данных из кэша от {st:dd.MM HH:mm})";
             else if (CveErrors.Length > 0) text += " (не все базы ответили)";
@@ -201,7 +245,7 @@ public sealed class VersionReport
     }
 
     /// <summary>Сколько разных CVE «закрыть сейчас» (на хосте и в каждом контейнере отдельно; PHP и PHP-FPM с общими CVE — один раз).</summary>
-    public int CveNowCount => Items.Where(i => i.CveLevel == "now").SelectMany(i => i.Cves.Select(c => (i.Container, c.Id))).Distinct().Count();
+    public int CveNowCount => Items.Where(i => i.CveLevel == "now").SelectMany(i => i.NowCves.Select(c => (i.Container, c.Id))).Distinct().Count();
 
     public string Summary
     {
@@ -364,6 +408,10 @@ public static class VersionsCheck
           case "$seen" in *" $1:$r "*) return 0 ;; esac
           seen="$seen$1:$r "
           printf 'V\t\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$(own "$3")"
+          # X — куда ведёт путь (для сверки с /proc/PID/exe: запущен ли)
+          printf 'X\t\t%s\t%s\n' "$3" "$r"
+          rp="$rp $r "
+          rb="$rb $(printf '%.15s' "${r##*/}") "
         }
         b() { command -v "$1" 2>/dev/null; }
         # ID и VERSION_ID — для OSV (Alpine:v3.20, Debian:12, Ubuntu:22.04:LTS); поле 2 — как раньше «id version»
@@ -398,6 +446,20 @@ public static class VersionsCheck
         for f in $(b python3) $(b python) $(b python2); do
           emit python "$("$f" --version 2>&1 | sed -n 's/^Python \([0-9][0-9.]*\).*/\1/p')" "$f"
         done
+        # R — какие из найденных программ сейчас запущены; RX — под кем смотрели (не root — видны не все процессы)
+        run=" "
+        for d in /proc/[0-9]*; do
+          e=$(readlink "$d/exe" 2>/dev/null)
+          if [ -z "$e" ]; then
+            # чужой uid в контейнере: root без CAP_SYS_PTRACE не читает exe — тогда по имени процесса (comm, 15 знаков)
+            c=$(cat "$d/comm" 2>/dev/null) || continue
+            case "$rb " in *" $c "*) case "$run" in *" c:$c "*) ;; *) run="$run c:$c "; printf 'RC\t\t%s\n' "$c" ;; esac ;; esac
+            continue
+          fi
+          e=${e% (deleted)}
+          case "$rp " in *" $e "*) case "$run" in *" $e "*) ;; *) run="$run$e "; printf 'R\t\t%s\n' "$e" ;; esac ;; esac
+        done
+        printf 'RX\t\t%s\n' "$(id -u 2>/dev/null)"
         exit 0
         PROBE_EOF
         )
@@ -412,6 +474,16 @@ public static class VersionsCheck
         printf 'PM\t%s\n' "$PM"
         HOSTV=$(sh -c "$PROBE" 2>/dev/null)
         [ -n "$HOSTV" ] && printf '%s\n' "$HOSTV"
+        # L — кто слушает сеть на хосте (адрес, программа); LX — под кем смотрели (без root ss не видит чужие процессы)
+        if command -v ss >/dev/null 2>&1; then
+          printf 'LX\t%s\n' "$(id -u 2>/dev/null)"
+          ss -ltnup 2>/dev/null | tail -n +2 | while read -r _n _s _q1 _q2 loc _peer proc; do
+            for pid in $(printf '%s\n' "$proc" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do
+              e=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+              printf 'L\t\t%s\t%s\n' "$loc" "${e% (deleted)}"
+            done
+          done
+        fi
         PKGS=$(printf '%s\n' "$HOSTV" | awk -F'\t' '$1=="V" && $6!="" {print $6}' | sort -u | tr '\n' ' ')
 
         # --- обновления пакетов хоста: только списки, ничего не ставится ---
@@ -500,17 +572,18 @@ public static class VersionsCheck
           command -v $rt >/dev/null 2>&1 || continue
           # docker может быть обёрткой podman — не проверять дважды
           if [ $rt = docker ] && docker --version 2>/dev/null | grep -qi podman; then continue; fi
-          if ! list=$($TO $rt ps --format '{{.ID}}|{{.Names}}|{{.Image}}' 2>&1); then
+          # порты и сети — доступен ли контейнер снаружи (сам или через соседа по сети)
+          if ! list=$($TO $rt ps --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.Ports}}|{{.Networks}}' 2>&1); then
             printf 'CTERR\t%s\t%s\n' "$rt" "$(printf '%s\n' "$list" | head -n1)"; continue
           fi
           stopped=$($rt ps -aq --filter status=exited 2>/dev/null | wc -l)
           [ "$stopped" -gt 0 ] 2>/dev/null && printf 'CTSTOP\t%s\n' "$stopped"
-          printf '%s\n' "$list" | while IFS='|' read -r id name image; do
+          printf '%s\n' "$list" | while IFS='|' read -r id name image ports nets; do
             [ -n "$id" ] || continue
             out=$($TO $rt exec "$id" sh -c "$PROBE" 2>/dev/null </dev/null); rc=$?
             if [ $rc -eq 0 ]; then
-              printf 'CT\t%s\t%s\t%s\texec\n' "$name" "$image" "$rt"
-              printf '%s\n' "$out" | awk -F'\t' -v OFS='\t' -v n="$name" '$1=="V" || $1=="O" {$2=n; print}'
+              printf 'CT\t%s\t%s\t%s\texec\t%s\t%s\n' "$name" "$image" "$rt" "$ports" "$nets"
+              printf '%s\n' "$out" | awk -F'\t' -v OFS='\t' -v n="$name" '$1=="V" || $1=="O" || $1=="X" || $1=="R" || $1=="RC" || $1=="RX" {$2=n; print}'
               continue
             fi
             # нет оболочки (distroless, scratch) — версии из переменных образа, затем из тега
@@ -528,7 +601,7 @@ public static class VersionsCheck
               $1=="JAVA_VERSION" {print "V", n, "java", v($2), "env:" $1}
               $1=="PYTHON_VERSION" {print "V", n, "python", v($2), "env:" $1}')
             if [ -n "$vl" ]; then
-              printf 'CT\t%s\t%s\t%s\tenv\n' "$name" "$image" "$rt"; printf '%s\n' "$vl"; continue
+              printf 'CT\t%s\t%s\t%s\tenv\t%s\t%s\n' "$name" "$image" "$rt" "$ports" "$nets"; printf '%s\n' "$vl"; continue
             fi
             # реестр с портом (host:5000/nginx:1.25) — имя и тег только из последней части пути
             last=${image%%@*}; last=${last##*/}; repo=${last%%:*}; tag=${last#"$repo"}; tag=${tag#:}
@@ -536,11 +609,11 @@ public static class VersionsCheck
               nginx|httpd|php|node|redis|postgres|mariadb|mysql|python)
                 case "$tag" in [0-9]*)
                   p=$repo; [ $p = httpd ] && p=apache; [ $p = postgres ] && p=postgresql
-                  printf 'CT\t%s\t%s\t%s\ttag\n' "$name" "$image" "$rt"
+                  printf 'CT\t%s\t%s\t%s\ttag\t%s\t%s\n' "$name" "$image" "$rt" "$ports" "$nets"
                   printf 'V\t%s\t%s\t%s\ttag\n' "$name" "$p" "${tag%%-*}"; continue ;;
                 esac ;;
             esac
-            printf 'CT\t%s\t%s\t%s\tnone\n' "$name" "$image" "$rt"
+            printf 'CT\t%s\t%s\t%s\tnone\t%s\t%s\n' "$name" "$image" "$rt" "$ports" "$nets"
           done
         done
         }
@@ -605,7 +678,28 @@ public static class VersionsCheck
                     r.UpdateError = p[1].Length > 0 ? p[1] : "менеджер пакетов вернул ошибку";
                     break;
                 case "CT" when r is not null && p.Length >= 5:
-                    r.Containers.Add(new ContainerInfo { Name = p[1], Image = p[2], Runtime = p[3], Mode = p[4] });
+                    r.Containers.Add(new ContainerInfo { Name = p[1], Image = p[2], Runtime = p[3], Mode = p[4],
+                        Ports = p.Length > 5 ? p[5].Trim() : "", Networks = p.Length > 6 ? p[6].Trim() : "" });
+                    break;
+                case "X" when r is not null && p.Length >= 4 && p[2].Length > 0:
+                    r.Resolved[(p[1], p[2])] = p[3];
+                    break;
+                case "R" when r is not null && p.Length >= 3 && p[2].Length > 0:
+                    if (!r.Running.TryGetValue(p[1], out var set)) r.Running[p[1]] = set = new HashSet<string>(StringComparer.Ordinal);
+                    set.Add(p[2]);
+                    break;
+                case "RC" when r is not null && p.Length >= 3 && p[2].Length > 0:
+                    if (!r.Running.TryGetValue(p[1], out var byName)) r.Running[p[1]] = byName = new HashSet<string>(StringComparer.Ordinal);
+                    byName.Add("comm:" + p[2]);
+                    break;
+                case "RX" when r is not null && p.Length >= 3:
+                    r.ProcUid[p[1]] = p[2].Trim();
+                    break;
+                case "LX" when r is not null && p.Length >= 2:
+                    r.ListenUid = p[1].Trim();
+                    break;
+                case "L" when r is not null && p.Length >= 4:
+                    r.Listeners.Add((p[2], p[3]));
                     break;
                 case "CTSTOP" when r is not null && p.Length >= 2 && int.TryParse(p[1].Trim(), out var n):
                     r.StoppedContainers += n;
@@ -627,6 +721,7 @@ public static class VersionsCheck
             }
             Assess(r, item);
         }
+        VersionsExposure.Apply(r);
 
         return r;
     }
@@ -718,8 +813,12 @@ public static class VersionsCheck
             {
                 sb.AppendLine($"  {i.ProductText} {i.Version} — {i.StateText}");
                 sb.AppendLine($"      {i.SourceText}" + (i.Note.Length > 0 ? $"; {i.Note}" : ""));
-                if (i.CveLevel == "now")
-                    foreach (var c in i.Cves) sb.AppendLine("      ! " + c.Line);
+                if (i.ExposureText.Length > 0) sb.AppendLine($"      сеть: {i.ExposureText}");
+                if (i.CveLevel is "now" or "plan")
+                {
+                    foreach (var c in i.NowCves) sb.AppendLine("      ! " + c.Line);
+                    foreach (var c in i.PlanCves) sb.AppendLine("      ~ в план: " + c.Line);
+                }
                 else if (i.CveFailed)
                     sb.AppendLine("      ? CVE не проверены — " + (i.CveNote.Length > 0 ? i.CveNote : i.CveFailShort));
             }

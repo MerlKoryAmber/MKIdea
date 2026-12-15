@@ -275,6 +275,15 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 .grid td.fleet-cve { white-space: normal; text-overflow: clip; line-height: 1.7; }
 .fleet-cve .sbadge { margin-right: 6px; }
 .fleet-cve-id { display: inline-block; margin-right: 8px; font-size: 12px; font-family: var(--mono); white-space: nowrap; }
+.fleet-modes { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; align-items: center; }
+.fleet-modes button { border: 1px solid var(--border, #c9d3dd); background: transparent; border-radius: 12px; padding: 2px 12px; font-size: 12.5px; cursor: pointer; color: inherit; }
+.fleet-modes button.on { background: #1A9B8E; border-color: #1A9B8E; color: #fff; }
+.fleet-group td { font-weight: 600; background: var(--selected); }
+.fleet-group button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.fleet-why { font-size: 12px; opacity: .75; line-height: 1.4; }
+.fleet-edit td { background: var(--selected); white-space: normal; }
+.fleet-edit .row { gap: 6px; flex-wrap: wrap; align-items: center; }
+.fleet-edit input[type=text] { flex: 1; min-width: 220px; }
 @media (max-width: 1100px) {
     .fleet { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, 38%) minmax(0, 1fr); }
     .fleet-detail { margin: 0 10px 10px; }

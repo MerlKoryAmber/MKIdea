@@ -50,7 +50,13 @@
                                     <div class="cve-cell" title="@i.CveTooltip">
                                         <span class="sbadge sev-bad strong">@i.CveText</span>
                                         <div class="cve-id">@i.CveTop</div>
+                                        @if (i.PlanCves.Count > 0) { <div class="note">+ @i.PlanText</div> }
                                     </div>
+                                }
+                                else if (i.CveLevel == "plan")
+                                {
+                                    <span class="sbadge sev-warn" title="@i.CveTooltip">@i.PlanText</span>
+                                    <div class="note" title="@i.CveTooltip">@i.ExposureText</div>
                                 }
                                 else if (i.CveFailed)
                                 {
