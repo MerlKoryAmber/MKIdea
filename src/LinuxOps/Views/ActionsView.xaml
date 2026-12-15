@@ -445,8 +445,54 @@
                             VerticalAlignment="Center" Foreground="#D5E4EF" AutomationProperties.AutomationId="VersionsUpdateViaPc"
                             ToolTip="Пакеты скачиваются через этот ПК и его прокси. Туннель могут заметить SIEM / EDR — по согласованию с ИБ"/>
                 </DockPanel>
-                <ListView ItemsSource="{Binding DetailVersions.Items}" Background="#0F1C2B" BorderThickness="0" Margin="6,0"
+                <!-- «Не касается нас»: отметка с причиной до смены версии; снять — у отмеченной строки -->
+                <DockPanel DockPanel.Dock="Bottom" Margin="12,6,12,0" LastChildFill="False">
+                  <Button DockPanel.Dock="Left" Content="Не касается нас…" Style="{StaticResource Btn}" Height="26" MinWidth="150"
+                          Command="{Binding AcceptRiskCommand}" AutomationProperties.AutomationId="VersionsAccept"
+                          ToolTip="Отметить CVE или строку «Не касается нас» с причиной — пока на хосте эта версия; запись в History"/>
+                  <Button DockPanel.Dock="Left" Content="Снять отметку" Style="{StaticResource Btn}" Height="26" MinWidth="120" Margin="6,0,0,0"
+                          Command="{Binding UnacceptCommand}" AutomationProperties.AutomationId="VersionsUnaccept"
+                          ToolTip="Вернуть строку в свою группу"/>
+                  <TextBlock DockPanel.Dock="Left" Text="Срочное — CVE в KEV, EPSS ≥ 10% или CVSS ≥ 9 по сети, если программа доступна из сети"
+                             Foreground="#8EB8B0" FontSize="11" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <ListView ItemsSource="{Binding VersionsView}" SelectedItem="{Binding SelectedVersionItem, Mode=TwoWay}" Background="#0F1C2B" BorderThickness="0" Margin="6,0"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.AutomationId="VersionsList">
+                  <ListView.ContextMenu>
+                    <ContextMenu>
+                      <MenuItem Header="Не касается нас…" Command="{Binding AcceptRiskCommand}"/>
+                      <MenuItem Header="Снять отметку «Не касается»" Command="{Binding UnacceptCommand}"/>
+                    </ContextMenu>
+                  </ListView.ContextMenu>
+                  <!-- группы: «Обновить сейчас» раскрыта, остальные свёрнуты -->
+                  <ListView.GroupStyle>
+                    <GroupStyle>
+                      <GroupStyle.ContainerStyle>
+                        <Style TargetType="GroupItem">
+                          <Setter Property="Template">
+                            <Setter.Value>
+                              <ControlTemplate TargetType="GroupItem">
+                                <Expander x:Name="Exp" IsExpanded="False" Foreground="#E8F1F7" Margin="0,4,0,0"
+                                          AutomationProperties.AutomationId="{Binding Name, StringFormat=VerGroup_{0}}">
+                                  <Expander.Header>
+                                    <TextBlock FontWeight="SemiBold" FontSize="12.5" Foreground="#E8F1F7">
+                                      <Run Text="{Binding Name, Mode=OneWay}"/><Run Text=" ("/><Run Text="{Binding ItemCount, Mode=OneWay}"/><Run Text=")"/>
+                                    </TextBlock>
+                                  </Expander.Header>
+                                  <ItemsPresenter/>
+                                </Expander>
+                                <ControlTemplate.Triggers>
+                                  <DataTrigger Binding="{Binding Name}" Value="Обновить сейчас">
+                                    <Setter TargetName="Exp" Property="IsExpanded" Value="True"/>
+                                  </DataTrigger>
+                                </ControlTemplate.Triggers>
+                              </ControlTemplate>
+                            </Setter.Value>
+                          </Setter>
+                        </Style>
+                      </GroupStyle.ContainerStyle>
+                    </GroupStyle>
+                  </ListView.GroupStyle>
                   <ListView.View>
                     <GridView>
                       <!-- галка — только у пакетов хоста, для которых есть обновление -->
@@ -491,6 +537,8 @@
                               </Border>
                               <TextBlock x:Name="NoteLine" Text="{Binding Note}" Foreground="#8EB8B0" FontSize="11" Margin="0,2,0,0"
                                          TextTrimming="CharacterEllipsis" ToolTip="{Binding Note}"/>
+                              <TextBlock x:Name="AcceptLine" Text="{Binding AcceptNote}" Foreground="#D9B36A" FontSize="11" Margin="0,2,0,0"
+                                         TextTrimming="CharacterEllipsis" ToolTip="{Binding AcceptNote}" AutomationProperties.Name="{Binding AcceptNote}"/>
                             </StackPanel>
                             <DataTemplate.Triggers>
                               <DataTrigger Binding="{Binding Severity}" Value="ok">
@@ -505,26 +553,42 @@
                               <DataTrigger Binding="{Binding Note}" Value="">
                                 <Setter TargetName="NoteLine" Property="Visibility" Value="Collapsed"/>
                               </DataTrigger>
+                              <DataTrigger Binding="{Binding AcceptNote}" Value="">
+                                <Setter TargetName="AcceptLine" Property="Visibility" Value="Collapsed"/>
+                              </DataTrigger>
                             </DataTemplate.Triggers>
                           </DataTemplate>
                         </GridViewColumn.CellTemplate>
                       </GridViewColumn>
                       <!-- CVE: только «закрыть сейчас» (KEV, EPSS ≥ 10%, CVSS ≥ 9 по сети); нет такого — пусто -->
-                      <GridViewColumn Header="CVE" Width="150">
+                      <GridViewColumn Header="CVE" Width="190">
                         <GridViewColumn.CellTemplate>
                           <DataTemplate>
-                            <StackPanel x:Name="CveCell" Visibility="Collapsed" ToolTipService.ShowDuration="60000">
-                              <Border Background="#8C3A3A" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left">
-                                <TextBlock Text="{Binding CveText}" Foreground="White" FontSize="11" FontWeight="SemiBold"
-                                           AutomationProperties.Name="{Binding CveText}"/>
+                            <StackPanel ToolTip="{Binding CveTooltip}" ToolTipService.ShowDuration="60000">
+                              <StackPanel x:Name="CveCell">
+                                <Border Background="#8C3A3A" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left">
+                                  <TextBlock Text="{Binding CveText}" Foreground="White" FontSize="11" FontWeight="SemiBold"
+                                             AutomationProperties.Name="{Binding CveText}"/>
+                                </Border>
+                                <TextBlock Text="{Binding CveTop}" Foreground="#E0B8B8" FontSize="11" Margin="0,2,0,0"
+                                           FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis"/>
+                              </StackPanel>
+                              <!-- срочные по оценке, но программа недоступна из сети -->
+                              <Border x:Name="PlanCell" Background="#7A5A1E" CornerRadius="3" Padding="6,1" HorizontalAlignment="Left" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding PlanText}" Foreground="White" FontSize="11" AutomationProperties.Name="{Binding PlanText}"/>
                               </Border>
-                              <TextBlock Text="{Binding CveTop}" Foreground="#E0B8B8" FontSize="11" Margin="0,2,0,0"
-                                         FontFamily="{StaticResource MonoFont}" TextTrimming="CharacterEllipsis"/>
+                              <TextBlock x:Name="NetLine" Text="{Binding ExposureText, StringFormat=сеть: {0}}" Foreground="#8EB8B0" FontSize="11"
+                                         Margin="0,2,0,0" TextTrimming="CharacterEllipsis" AutomationProperties.Name="{Binding ExposureText}"/>
                             </StackPanel>
                             <DataTemplate.Triggers>
-                              <DataTrigger Binding="{Binding CveLevel}" Value="now">
-                                <Setter TargetName="CveCell" Property="Visibility" Value="Visible"/>
-                                <Setter TargetName="CveCell" Property="ToolTip" Value="{Binding CveTooltip}"/>
+                              <DataTrigger Binding="{Binding CveText}" Value="">
+                                <Setter TargetName="CveCell" Property="Visibility" Value="Collapsed"/>
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding PlanText}" Value="">
+                                <Setter TargetName="PlanCell" Property="Visibility" Value="Collapsed"/>
+                              </DataTrigger>
+                              <DataTrigger Binding="{Binding ExposureText}" Value="">
+                                <Setter TargetName="NetLine" Property="Visibility" Value="Collapsed"/>
                               </DataTrigger>
                             </DataTemplate.Triggers>
                           </DataTemplate>

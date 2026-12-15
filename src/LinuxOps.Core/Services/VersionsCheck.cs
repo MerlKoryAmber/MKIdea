@@ -103,15 +103,39 @@ public sealed class VersionItem : System.ComponentModel.INotifyPropertyChanged
     /// <summary>Из сети недоступен — срочные CVE (кроме атакуемых, KEV) уходят в план.</summary>
     public bool NotExposed => Exposure is "off" or "local" or "closed";
 
-    /// <summary>CVE «закрыть сейчас» и «в план» (понижены: недоступен из сети).</summary>
-    public List<CveHit> NowCves => Cves.Where(c => c.Level == "now").ToList();
-    public List<CveHit> PlanCves => Cves.Where(c => c.Level == "plan").ToList();
+    /// <summary>CVE «закрыть сейчас» и «в план» (понижены: недоступен из сети) — без отмеченных «Не касается нас».</summary>
+    public List<CveHit> NowCves => Cves.Where(c => c.Level == "now" && !Accepted.Contains(c.Id)).ToList();
+    public List<CveHit> PlanCves => Cves.Where(c => c.Level == "plan" && !Accepted.Contains(c.Id)).ToList();
+
+    // ---------- «Не касается нас» (настольная: VulnAcceptStore; веб — свои отметки в базе) ----------
+
+    /// <summary>CVE, отмеченные «Не касается нас» для этой версии.</summary>
+    public HashSet<string> Accepted { get; } = new(StringComparer.Ordinal);
+    /// <summary>Отмечена вся строка (обновление, ветка без поддержки).</summary>
+    public bool RowAccepted { get; set; }
+    /// <summary>«не касается: причина (дата)» — пояснение у строки.</summary>
+    public string AcceptNote { get; set; } = "";
+    public bool HasAccepts => RowAccepted || Accepted.Count > 0;
+
+    /// <summary>Своё, кроме CVE: обновление безопасности, есть обновление, ветка без поддержки, CVE не проверены.</summary>
+    public bool OwnReason => SecurityUpdate || Severity is "bad" or "warn" || CveFailed;
+
+    /// <summary>now — обновить сейчас; plan — плановое; ignored — всё отмечено «не касается»; ok — замечаний нет.</summary>
+    public string Group => NowCves.Count > 0 ? "now"
+        : PlanCves.Count > 0 || (OwnReason && !RowAccepted) ? "plan"
+        : HasAccepts ? "ignored" : "ok";
+
+    public string GroupText => Group switch { "now" => "Обновить сейчас", "plan" => "Плановое", "ignored" => "Не касается", _ => "Замечаний нет" };
+    public int GroupOrder => Group switch { "now" => 0, "plan" => 1, "ok" => 2, _ => 3 };
+
+    /// <summary>Перерисовать все привязки строки (после отметки «Не касается»).</summary>
+    public void Refresh() => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(string.Empty));
 
     /// <summary>Плашка — только когда есть что закрыть сейчас.</summary>
-    public string CveText => CveLevel == "now" ? $"{NowCves.Count} CVE" : "";
+    public string CveText => NowCves.Count > 0 ? $"{NowCves.Count} CVE" : "";
 
     /// <summary>Под плашкой — самая опасная.</summary>
-    public string CveTop => CveLevel == "now" && NowCves.Count > 0 ? NowCves[0].Id : "";
+    public string CveTop => NowCves.Count > 0 ? NowCves[0].Id : "";
 
     /// <summary>Плашка «в план»: срочные по оценке, но программа недоступна из сети.</summary>
     public string PlanText => PlanCves.Count > 0 ? $"{PlanCves.Count} CVE в план" : "";
@@ -186,7 +210,7 @@ public sealed class VersionReport
     /// <summary>Путь программы → куда ведёт (readlink -f): (место, путь) → путь.</summary>
     public Dictionary<(string, string), string> Resolved { get; } = new();
 
-    public int BadCount => Items.Count(i => i.Severity == "bad" || i.CveLevel == "now");
+    public int BadCount => Items.Count(i => i.Severity == "bad" || i.NowCves.Count > 0);
     public int WarnCount => Items.Count(i => i.Severity == "warn");
 
     /// <summary>Дистрибутив по месту: "" — хост, иначе имя контейнера → «centos 9».</summary>
@@ -205,7 +229,7 @@ public sealed class VersionReport
         {
             if (CveOff || !CveDone) return "";
             // «Закрыть сейчас: nginx — 1, PHP — 4, nginx в web — 4»; php и php-fpm из одной сборки — одной записью
-            var now = Items.Where(i => i.CveLevel == "now")
+            var now = Items.Where(i => i.NowCves.Count > 0)
                 .GroupBy(i => (i.Container, Cves: string.Join(",", i.NowCves.Select(c => c.Id))))
                 .Select(g => $"{string.Join("/", g.Select(i => i.ProductText).Distinct())}{(g.Key.Container.Length > 0 ? $" в {g.Key.Container}" : "")} — {g.First().NowCves.Count}")
                 .ToList();
@@ -245,7 +269,7 @@ public sealed class VersionReport
     }
 
     /// <summary>Сколько разных CVE «закрыть сейчас» (на хосте и в каждом контейнере отдельно; PHP и PHP-FPM с общими CVE — один раз).</summary>
-    public int CveNowCount => Items.Where(i => i.CveLevel == "now").SelectMany(i => i.NowCves.Select(c => (i.Container, c.Id))).Distinct().Count();
+    public int CveNowCount => Items.SelectMany(i => i.NowCves.Select(c => (i.Container, c.Id))).Distinct().Count();
 
     public string Summary
     {
@@ -255,7 +279,7 @@ public sealed class VersionReport
             var host = Items.Where(i => i.Container.Length == 0).Select(i => $"{i.ProductText} {i.Version}").Distinct().ToList();
             parts.Add(host.Count > 0 ? string.Join(", ", host.Take(4)) + (host.Count > 4 ? $" и ещё {host.Count - 4}" : "") : "на хосте ничего из списка");
             if (Containers.Count > 0) parts.Add($"контейнеров {Containers.Count}");
-            var nowProducts = Items.Count(i => i.CveLevel == "now");
+            var nowProducts = Items.Count(i => i.NowCves.Count > 0);
             if (nowProducts > 0) parts.Add($"CVE закрыть сейчас: {CveNowCount} (продуктов: {nowProducts})");
             if (BadCount > 0) parts.Add($"внимание: {BadCount}");
             else if (WarnCount > 0) parts.Add($"обновлений: {WarnCount}");

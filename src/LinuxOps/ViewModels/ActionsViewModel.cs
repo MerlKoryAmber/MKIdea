@@ -268,6 +268,7 @@ public partial class ActionsViewModel : ObservableObject
         if (_watched is not null)
             foreach (var i in _watched.Items) i.PropertyChanged -= VersionItemChanged;
         _watched = report;
+        BuildVersionsView(report);
         if (report is not null)
         {
             foreach (var i in report.Items) i.PropertyChanged += VersionItemChanged;

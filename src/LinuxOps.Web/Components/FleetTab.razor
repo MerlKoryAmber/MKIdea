@@ -207,7 +207,7 @@
                     <select @bind="_pick">
                         @if (r.Now.Count + r.Plan.Count > 0) { <option value="*">все CVE строки (@(r.Now.Count + r.Plan.Count))@(r.HasOwnReason ? " и саму строку" : "")</option> }
                         @foreach (var id in r.Now.Concat(r.Plan)) { <option value="@id">@id</option> }
-                        @if (r.HasOwnReason || r.Now.Count + r.Plan.Count == 0) { <option value="row">строку (@Short(i.State))</option> }
+                        @if (r.Now.Count + r.Plan.Count == 0) { <option value="row">строку (@Short(i.State))</option> }
                     </select>
                     <input type="text" placeholder="Причина: почему не касается (обязательно)" @bind="_reason" @bind:event="oninput" maxlength="300" />
                     <button class="btn sm primary" @onclick="() => SaveEdit(sf, r)">Отметить</button>

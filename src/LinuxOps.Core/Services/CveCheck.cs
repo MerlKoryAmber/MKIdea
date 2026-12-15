@@ -533,12 +533,31 @@ public static partial class CveCheck
         return (0, false);
     }
 
+    /// <summary>
+    /// Конфигурация NVD применима к сборке разработчика на Linux. «Продукт И работает на ОС» (operator AND), где все
+    /// условия — конкретные ОС (Windows, Debian, Ubuntu, RHEL…), а не ядро Linux, — уязвимость сборки под эту ОС или
+    /// пакета дистрибутива (Redis: CVE-2022-0543 — Lua в пакете Debian/Ubuntu, CVE-2022-3734 — Redis для Windows;
+    /// замечание владельца 15.12.2026). Пакеты дистрибутивов сверяются по их базам, не по NVD — тут их нет.
+    /// </summary>
+    internal static bool ConfigApplies(JsonElement cfg)
+    {
+        if (Str(cfg, "operator") != "AND" || !Prop(cfg, "nodes", out var nodes)) return true;
+        var platform = new List<string>();
+        foreach (var n in Arr(nodes))
+            if (Prop(n, "cpeMatch", out var ms))
+                foreach (var m in Arr(ms))
+                    if (!(Prop(m, "vulnerable", out var v) && v.ValueKind == JsonValueKind.True)) platform.Add(Str(m, "criteria"));
+        if (platform.Count == 0) return true;
+        return platform.Any(p => !p.StartsWith("cpe:2.3:o:", StringComparison.Ordinal) || p.Contains(":linux:linux_kernel:", StringComparison.Ordinal));
+    }
+
     /// <summary>Уязвим именно этот продукт (vulnerable = true), а не другой, работающий на нём.</summary>
-    private static bool VulnerableFor(JsonElement c, string vendorProduct)
+    internal static bool VulnerableFor(JsonElement c, string vendorProduct)
     {
         if (!Prop(c, "configurations", out var cfgs)) return true;
         foreach (var cfg in Arr(cfgs))
         {
+            if (!ConfigApplies(cfg)) continue;
             if (!Prop(cfg, "nodes", out var nodes)) continue;
             foreach (var n in Arr(nodes))
             {
@@ -562,6 +581,7 @@ public static partial class CveCheck
         var any = false;
         foreach (var cfg in Arr(cfgs))
         {
+            if (!ConfigApplies(cfg)) continue;
             if (!Prop(cfg, "nodes", out var nodes)) continue;
             foreach (var n in Arr(nodes))
             {
@@ -598,6 +618,7 @@ public static partial class CveCheck
         if (!Prop(c, "configurations", out var cfgs)) return "";
         foreach (var cfg in Arr(cfgs))
         {
+            if (!ConfigApplies(cfg)) continue;
             if (!Prop(cfg, "nodes", out var nodes)) continue;
             foreach (var n in Arr(nodes))
             {

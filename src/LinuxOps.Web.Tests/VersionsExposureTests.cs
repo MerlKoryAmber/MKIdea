@@ -165,6 +165,44 @@ public class VersionsExposureTests
     }
 
     [Fact]
+    public void Desktop_AcceptsByVersion()
+    {
+        var r = VersionsCheck.Parse(Out)!;
+        r.Host = "vm"; r.CveDone = true;
+        var web = At(r, "web", "nginx");
+        web.SetCve("now", new List<CveHit> { new("CVE-A", 9.8, true, false, null, "now", "", ""), new("CVE-B", 9.8, true, false, null, "now", "", "") }, "");
+        Assert.Equal("now", web.Group);
+        Assert.Equal(2, r.CveNowCount);
+
+        var acc = new List<VulnAccept>
+        {
+            new("vm", "web", "nginx", "1.27.5", "CVE-A", "внутренняя сеть", DateTime.Now),
+            new("vm", "web", "nginx", "1.27.4", "CVE-B", "старая версия", DateTime.Now) // другая версия — не действует
+        };
+        VulnAcceptStore.Apply(r, acc);
+        Assert.Equal("1 CVE", web.CveText);
+        Assert.Equal(1, r.CveNowCount);
+        Assert.StartsWith("не касается: внутренняя сеть (CVE-A", web.AcceptNote);
+
+        acc.Add(new("VM", "web", "nginx", "1.27.5", "CVE-B", "x", DateTime.Now));
+        VulnAcceptStore.Apply(r, acc);
+        Assert.Equal(web.Severity is "bad" or "warn" ? "plan" : "ignored", web.Group);
+        Assert.DoesNotContain("Закрыть сейчас", r.CveSummary);
+    }
+
+    [Theory]
+    // CVE-2022-0543: redis И (Ubuntu/Debian) — пакет дистрибутива; CVE-2022-3734: redis И Windows — сборка для Windows
+    [InlineData("""{"configurations":[{"operator":"AND","nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:redis:redis:-:*:*:*:*:*:*:*"}]},{"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:debian:debian_linux:11.0:*:*:*:*:*:*:*"},{"vulnerable":false,"criteria":"cpe:2.3:o:canonical:ubuntu_linux:20.04:*:*:*:lts:*:*:*"}]}]}]}""", false)]
+    [InlineData("""{"configurations":[{"operator":"AND","nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:redis:redis:-:*:*:*:*:*:*:*"}]},{"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:microsoft:windows:-:*:*:*:*:*:*:*"}]}]}]}""", false)]
+    [InlineData("""{"configurations":[{"operator":"AND","nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:redis:redis:*:*:*:*:*:*:*:*"}]},{"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"}]}]}]}""", true)]
+    [InlineData("""{"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:redis:redis:*:*:*:*:*:*:*:*","versionEndExcluding":"7.4.11"}]}]}]}""", true)]
+    public void Nvd_PlatformOnlyConfigsSkipped(string json, bool expected)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal(expected, CveCheck.VulnerableFor(doc.RootElement, "redis:redis") && CveCheck.VersionInRange(doc.RootElement, "redis:redis", "7.4.10"));
+    }
+
+    [Fact]
     public void Rows_OldSnapshotWithoutGroup()
     {
         var s = new FleetSnapshot { HostId = "h", At = DateTime.Now, Items = { new FleetItem("хост", "nginx", "1", "", false, "1 CVE", "CVE-9", "x", "bad") } };
