@@ -23,7 +23,7 @@ public static class SshAuth
         return info;
     }
 
-    public static AuthenticationMethod BuildAuth(HostConfig host)
+    private static AuthenticationMethod[] BuildAuth(HostConfig host)
     {
         if (string.Equals(host.Auth, "Password", StringComparison.OrdinalIgnoreCase))
         {
@@ -31,16 +31,16 @@ public static class SshAuth
                 throw new InvalidOperationException($"Хост {host.Display}: не задан пароль.");
             if (host.Password.StartsWith(DefaultsStore.PasswordPrefix, StringComparison.Ordinal))
                 throw new InvalidOperationException($"Хост {host.Display}: пароль не расшифровался (DPAPI, другой пользователь Windows).");
-            return new PasswordAuthenticationMethod(host.Username, host.Password);
+            return SshPasswordAuth.Build(host.Username, host.Password);
         }
 
         // Ключ текстом (LinuxOps.Web: хранится зашифрованным в базе сервиса, на диск не пишется)
         if (!string.IsNullOrWhiteSpace(host.PrivateKeyText))
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(host.PrivateKeyText.Replace("\r\n", "\n"));
-            return new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
+            return [new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
                 KeyPassphrases.Load(host, $"ключ хоста {host.Title}", "mem:" + host.Username + "@" + host.Host,
-                    pass => pass is null ? new PrivateKeyFile(new MemoryStream(bytes)) : new PrivateKeyFile(new MemoryStream(bytes), pass))));
+                    pass => pass is null ? new PrivateKeyFile(new MemoryStream(bytes)) : new PrivateKeyFile(new MemoryStream(bytes), pass))))];
         }
 
         var keyPath = Environment.ExpandEnvironmentVariables(host.PrivateKeyPath ?? string.Empty);
@@ -50,8 +50,8 @@ public static class SshAuth
             throw new InvalidOperationException($"Хост {host.Display}: ключ не найден: {keyPath}");
 
         var path = Path.GetFullPath(keyPath);
-        return new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
-            KeyPassphrases.Load(host, path, path, pass => pass is null ? new PrivateKeyFile(path) : new PrivateKeyFile(path, pass))));
+        return [new PrivateKeyAuthenticationMethod(host.Username, SshRsaSha1.Fix(
+            KeyPassphrases.Load(host, path, path, pass => pass is null ? new PrivateKeyFile(path) : new PrivateKeyFile(path, pass))))];
     }
 
     /// <summary>Тело открытого ключа из того закрытого, которым входим. Пароль ключа спрашивается один раз и кэшируется. Парольный вход — null.</summary>

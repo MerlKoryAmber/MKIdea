@@ -20,6 +20,9 @@ public partial class ProjectRow : ObservableObject
 
     public ProjectConfig Config { get; }
     public string Repo => Config.Repo;
+    public string Key => Config.Key;
+    /// <summary>У проектов GitLab — с какого сервера; GitHub не подписывается, чтобы не шуметь.</summary>
+    public string SourceText => RepoSources.IsGitLab(Config.Source) ? Config.SourceName : "";
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusText), nameof(Severity))]
@@ -47,7 +50,7 @@ public partial class ProjectRow : ObservableObject
 }
 
 /// <summary>
-/// Вкладка «Проекты»: репозитории GitHub, проверка их зависимостей (уязвимости, устаревшие пакеты, базовые образы)
+/// Вкладка «Проекты»: репозитории GitHub и GitLab, проверка их зависимостей (уязвимости, устаревшие пакеты, базовые образы)
 /// и развёртываний на хостах Inventory. Проверка — кнопкой; последний результат хранится и показывается с датой.
 /// </summary>
 public partial class ProjectsViewModel : ObservableObject
@@ -59,7 +62,7 @@ public partial class ProjectsViewModel : ObservableObject
     {
         _session = session;
         foreach (var p in DefaultsStore.Projects.OrderBy(p => p.Repo, StringComparer.OrdinalIgnoreCase))
-            Projects.Add(new ProjectRow(p, ProjectReportStore.Load(p.Repo)));
+            Projects.Add(new ProjectRow(p, ProjectReportStore.Load(p.Key)));
         Selected = Projects.FirstOrDefault();
         // «Проверить все» доступна, только когда список не пуст — пересчитать при добавлении и удалении
         Projects.CollectionChanged += (_, _) => CheckAllCommand.NotifyCanExecuteChanged();
@@ -90,7 +93,7 @@ public partial class ProjectsViewModel : ObservableObject
     [ObservableProperty] private string status = "";
 
     public bool HasSelected => Selected is not null;
-    public string Header => Selected?.Repo ?? "";
+    public string Header => Selected is null ? "" : Selected.Repo + (Selected.SourceText.Length > 0 ? $"  ({Selected.SourceText})" : "");
     public string SourceText => Selected?.Report?.SourceText ?? (Selected is null ? "" : "Ещё не проверялся — «Проверить».");
     public string Summary => Selected?.Report?.Summary ?? "";
     public string ProblemsText => Selected?.Report?.ProblemsText ?? "";
@@ -98,7 +101,7 @@ public partial class ProjectsViewModel : ObservableObject
         : Selected.Config.Deploys.Count == 0 ? "Развёртывания не указаны — проверяются только файлы репозитория. Вложенные зависимости и версии из диапазонов видны по развёртыванию на хосте."
         : "Развёртывания: " + string.Join("; ", Selected.Config.Deploys.Select(d => d.Display));
     public string EmptyText => Selected is null
-        ? (Projects.Count == 0 ? "Добавьте проекты кнопкой «+ Проект»: список репозиториев GitHub, к которым есть доступ." : "Выберите проект слева.")
+        ? (Projects.Count == 0 ? "Добавьте проекты кнопкой «+ Проект»: список репозиториев GitHub и GitLab, к которым есть доступ." : "Выберите проект слева.")
         : Selected.Report is null ? "Нажмите «Проверить»." : Items.Count == 0 && OnlyIssues ? "Требующих внимания нет. Снимите «только требующие внимания», чтобы увидеть все пакеты." : "";
     public string Details => SelectedItem?.Details ?? "Выберите пакет — здесь будут уязвимости и что обновить.";
 
@@ -125,39 +128,61 @@ public partial class ProjectsViewModel : ObservableObject
     private async Task Add()
     {
         var owner = OwnerWin();
-        var gh = GitHubClient.FromSettings();
-        if (gh is null)
+        var sources = RepoSources.Configured();
+        if (sources.Count == 0)
         {
-            AppDialog.Info(owner, "Задайте токен GitHub: ⚙ Настройки → «Проекты (GitHub)». Хватит токена только на чтение (Contents: Read-only).", "Проекты");
+            AppDialog.Info(owner, RepoSources.NoneConfigured, "Проекты");
             return;
         }
-        List<GitHubRepo> repos;
+        var repos = new List<RepoInfo>();
+        var problems = new List<string>();
         Busy = true;
-        Status = "Список репозиториев GitHub…";
-        try { repos = await gh.ListRepos(CancellationToken.None); }
-        catch (Exception ex) when (ex is GitHubException or HttpRequestException or TaskCanceledException)
+        _cts = new CancellationTokenSource();
+        Status = $"Список репозиториев {string.Join(" и ", sources.Select(s => s.Name))}…";
+        try
         {
-            AppDialog.Info(owner, ex is GitHubException ? ex.Message : "GitHub не ответил: " + CveCheck.FailReason(ex), "Проекты");
+            var token = _cts.Token;
+            // отказ одного источника не мешает добавить проекты из другого
+            var lists = await Task.WhenAll(sources.Select(async s =>
+            {
+                try { return (s.Name, List: await s.ListRepos(token), Error: ""); }
+                catch (Exception ex) when (ex is RepoException or HttpRequestException || ex is TaskCanceledException && !token.IsCancellationRequested)
+                { return (s.Name, List: (Repos: new List<RepoInfo>(), Truncated: false), Error: RepoSources.Why(ex, s.Name)); }
+            }));
+            foreach (var (name, list, error) in lists)
+            {
+                repos.AddRange(list.Repos);
+                if (error.Length > 0) problems.Add(error);
+                if (list.Truncated) problems.Add($"{name}: проектов слишком много, показаны {list.Repos.Count}.");
+            }
+        }
+        catch (OperationCanceledException) { return; }
+        finally { Busy = false; Status = ""; _cts.Dispose(); _cts = null; }
+        if (repos.Count == 0)
+        {
+            AppDialog.Info(owner, problems.Count > 0 ? string.Join("\n", problems) : "Репозиториев, доступных по этим токенам, нет.", "Проекты");
             return;
         }
-        finally { Busy = false; Status = ""; }
 
-        var have = Projects.Select(p => p.Repo).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var picked = ProjectDialogs.PickRepos(owner, repos, have);
+        var have = Projects.Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var picked = ProjectDialogs.PickRepos(owner, repos, have, problems);
         if (picked is null || picked.Count == 0) return;
         var configs = DefaultsStore.Projects;
-        ProjectRow? first = null;
-        foreach (var name in picked.Where(n => !have.Contains(n)))
+        var added = new List<ProjectRow>();
+        foreach (var r in picked.Where(r => !have.Contains(r.Key)))
         {
-            var cfg = new ProjectConfig { Repo = name };
+            var cfg = new ProjectConfig { Repo = r.FullName, Source = r.Source, Server = r.Server };
             configs.Add(cfg);
-            var row = new ProjectRow(cfg, ProjectReportStore.Load(name));
+            var row = new ProjectRow(cfg, ProjectReportStore.Load(cfg.Key));
             Insert(row);
-            first ??= row;
+            added.Add(row);
         }
         DefaultsStore.Projects = configs;
-        if (first is not null) Selected = first;
+        if (added.Count == 0) return;
+        Selected = added[0];
         OnPropertyChanged(nameof(EmptyText));
+        // новые проекты сразу проверяются; «Стоп» прерывает
+        await RunChecks(added);
     }
 
     private void Insert(ProjectRow row)
@@ -172,8 +197,8 @@ public partial class ProjectsViewModel : ObservableObject
     {
         if (Selected is not { } row) return;
         if (!AppDialog.Confirm(OwnerWin(), $"Убрать {row.Repo} из «Проектов»? В репозитории ничего не меняется.", "Проекты")) return;
-        DefaultsStore.Projects = DefaultsStore.Projects.Where(p => !string.Equals(p.Repo, row.Repo, StringComparison.OrdinalIgnoreCase)).ToList();
-        ProjectReportStore.Delete(row.Repo);
+        DefaultsStore.Projects = DefaultsStore.Projects.Where(p => !string.Equals(p.Key, row.Key, StringComparison.OrdinalIgnoreCase)).ToList();
+        ProjectReportStore.Delete(row.Key);
         var idx = Projects.IndexOf(row);
         Projects.Remove(row);
         Selected = Projects.Count == 0 ? null : Projects[Math.Min(idx, Projects.Count - 1)];
@@ -189,7 +214,7 @@ public partial class ProjectsViewModel : ObservableObject
         if (result is null) return;
         row.Config.Deploys = result;
         var configs = DefaultsStore.Projects;
-        var cfg = configs.FirstOrDefault(p => string.Equals(p.Repo, row.Repo, StringComparison.OrdinalIgnoreCase));
+        var cfg = configs.FirstOrDefault(p => string.Equals(p.Key, row.Key, StringComparison.OrdinalIgnoreCase));
         if (cfg is null) configs.Add(row.Config); else cfg.Deploys = result;
         DefaultsStore.Projects = configs;
         row.RefreshDeploys();
@@ -210,9 +235,11 @@ public partial class ProjectsViewModel : ObservableObject
     private async Task RunChecks(List<ProjectRow> rows)
     {
         var owner = OwnerWin();
-        if (GitHubClient.ConfiguredToken().Length == 0)
+        // ни один проект прочитать нельзя по одной и той же причине — одно сообщение вместо списка отказов
+        var missing = rows.Select(r => RepoSources.Missing(r.Config)).Distinct().ToList();
+        if (missing is [{ } why])
         {
-            AppDialog.Info(owner, "Задайте токен GitHub: ⚙ Настройки → «Проекты (GitHub)».", "Проекты");
+            AppDialog.Info(owner, why, "Проекты");
             return;
         }
         Busy = true;
@@ -241,9 +268,8 @@ public partial class ProjectsViewModel : ObservableObject
                 catch (OperationCanceledException) { break; }
                 catch (Exception ex)
                 {
-                    var why = ex is GitHubException or InvalidOperationException ? ex.Message : CveCheck.FailReason(ex);
-                    failed.Add($"{row.Repo}: {why}");
-                    if (ex is not (GitHubException or InvalidOperationException or HttpRequestException)) CrashLog.Write($"Проверка проекта {row.Repo}", ex);
+                    failed.Add($"{row.Repo}: {RepoSources.Why(ex, RepoSources.IsGitLab(row.Config.Source) ? "GitLab" : "GitHub")}");
+                    if (ex is not (RepoException or InvalidOperationException or HttpRequestException)) CrashLog.Write($"Проверка проекта {row.Repo}", ex);
                 }
                 finally { row.Progress = ""; }
             }

@@ -188,6 +188,25 @@ public static class DefaultsStore
         }
     }
 
+    /// <summary>GitLab для «Проектов»: адрес, токен (в файле — DPAPI, не расшифровался — пусто) и «не проверять сертификат».</summary>
+    public static (string Url, string Token, bool IgnoreCert) GitLab
+    {
+        get
+        {
+            var d = Load();
+            var t = Unprotect(d.GitLabToken).Trim();
+            return (d.GitLabUrl.Trim(), t.StartsWith(PasswordPrefix, StringComparison.Ordinal) ? "" : t, d.GitLabIgnoreCert);
+        }
+        set
+        {
+            var defaults = Load();
+            defaults.GitLabUrl = value.Url.Trim();
+            defaults.GitLabToken = Protect(value.Token.Trim());
+            defaults.GitLabIgnoreCert = value.IgnoreCert;
+            Write(defaults);
+        }
+    }
+
     public static List<LinuxOps.Services.Projects.ProjectConfig> Projects
     {
         get => Load().Projects;

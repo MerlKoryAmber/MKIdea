@@ -25,13 +25,13 @@
         <Border DockPanel.Dock="Top" Style="{StaticResource SurfaceHeader}">
           <StackPanel>
             <TextBlock Text="Проекты" Style="{StaticResource SectionTitle}"/>
-            <TextBlock Text="Репозитории GitHub: уязвимости и что обновить." Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,0,0"/>
+            <TextBlock Text="GitHub и GitLab: уязвимости, обновления." Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,0,0"/>
           </StackPanel>
         </Border>
         <WrapPanel DockPanel.Dock="Bottom" Margin="10,6,10,10">
           <Button Content="+ Проект" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="96" Margin="0,0,6,6"
                   Command="{Binding AddCommand}" AutomationProperties.AutomationId="ProjAdd"
-                  ToolTip="Выбрать репозитории из доступных вам на GitHub"/>
+                  ToolTip="Выбрать репозитории из доступных вам на GitHub и GitLab"/>
           <Button Content="Проверить все" Style="{StaticResource Btn}" Height="28" MinWidth="110" Margin="0,0,6,6"
                   Command="{Binding CheckAllCommand}" AutomationProperties.AutomationId="ProjCheckAll"/>
           <Button Content="Убрать" Style="{StaticResource Btn}" Height="28" MinWidth="70" Margin="0,0,6,6"
@@ -47,6 +47,8 @@
                 <Border x:Name="Bar" DockPanel.Dock="Left" Width="4" CornerRadius="2" Background="#4A5A6B" Margin="0,0,8,0"/>
                 <StackPanel>
                   <TextBlock Text="{Binding Repo}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextBrush}"/>
+                  <TextBlock Text="{Binding SourceText}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                             Style="{StaticResource HideEmpty}"/>
                   <TextBlock Text="{Binding StatusText}" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"/>
                   <TextBlock Text="{Binding DeploysText}" FontSize="11" Foreground="{DynamicResource MutedBrush}" TextTrimming="CharacterEllipsis"
                              Style="{StaticResource HideEmpty}"/>

@@ -186,15 +186,17 @@ public static class SettingsWindow
             {
                 var gh = new LinuxOps.Services.Projects.GitHubClient(token);
                 var who = await gh.WhoAmI(CancellationToken.None);
-                var repos = await gh.ListRepos(CancellationToken.None);
+                var (repos, _) = await gh.ListRepos(CancellationToken.None);
                 probeResult.Text = $"OK: {who}; доступно репозиториев: {repos.Count}.";
             }
             catch (Exception ex)
             {
-                probeResult.Text = ex is LinuxOps.Services.Projects.GitHubException ? ex.Message : "GitHub не ответил: " + CveCheck.FailReason(ex);
+                probeResult.Text = LinuxOps.Services.Projects.RepoSources.Why(ex, "GitHub");
             }
             finally { probe.IsEnabled = true; }
         };
+
+        var gitLab = new GitLabSection(root);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var ok = new Button { Content = "Готово", MinWidth = 100, IsDefault = true };
@@ -203,6 +205,7 @@ public static class SettingsWindow
         cancel.SetResourceReference(FrameworkElement.StyleProperty, "Btn");
         ok.Click += (_, _) =>
         {
+            if (!gitLab.Validate(window)) return;
             DefaultsStore.F4Editor = editor.Text;
             DefaultsStore.ConfirmCopy = confirmCopy.IsChecked == true;
             var path = netPath.Text.Trim().TrimEnd('\\', '/');
@@ -212,6 +215,7 @@ public static class SettingsWindow
             DefaultsStore.NetConfigRetentionDays = days;
             if (tokenBox.Password.Trim().Length > 0) DefaultsStore.GitHubToken = tokenBox.Password.Trim();
             else if (forget) DefaultsStore.GitHubToken = "";
+            gitLab.Save();
             window.DialogResult = true;
         };
         buttons.Children.Add(ok);
@@ -230,7 +234,7 @@ public static class SettingsWindow
             ThemeManager.Apply(initial);
     }
 
-    private static TextBlock Title(string text)
+    internal static TextBlock Title(string text)
     {
         var t = new TextBlock { Text = text, Margin = new Thickness(0, 0, 0, 10) };
         t.SetResourceReference(FrameworkElement.StyleProperty, "SectionTitle");

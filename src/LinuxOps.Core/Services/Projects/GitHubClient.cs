@@ -5,21 +5,20 @@ using System.Text.Json;
 
 namespace LinuxOps.Services.Projects;
 
-/// <summary>Репозиторий из списка доступных: «владелец/имя», закрытый ли, основной язык, основная ветка.</summary>
-public sealed record GitHubRepo(string FullName, bool Private, string Language, string DefaultBranch, DateTime? PushedAt);
-
 /// <summary>
 /// Чтение GitHub REST API: список доступных репозиториев, дерево основной ветки, содержимое файлов. Только чтение,
 /// в репозиториях ничего не меняется. Токен — из ⚙ Настроек (DPAPI) или переменной LINUXOPS_GITHUB_TOKEN; запросы — через
 /// системный прокси ПК, как сверка CVE.
 /// </summary>
-public sealed class GitHubClient
+public sealed class GitHubClient : IRepoSource
 {
     public const string TokenEnv = "LINUXOPS_GITHUB_TOKEN";
     private const string Api = "https://api.github.com/";
 
     private static readonly HttpClient Http = CreateHttp();
     private readonly string _token;
+
+    public string Name => "GitHub";
 
     public GitHubClient(string token) => _token = token.Trim();
 
@@ -61,7 +60,7 @@ public sealed class GitHubClient
         var text = "";
         try { text = await resp.Content.ReadAsStringAsync(ct); } catch { /* тело ошибки не обязательно */ }
         resp.Dispose();
-        throw new GitHubException(code, code switch
+        throw new RepoException(code, code switch
         {
             401 => "GitHub не принял токен (просрочен или отозван) — задайте новый в ⚙ Настройках",
             403 when text.Contains("rate limit", StringComparison.OrdinalIgnoreCase) => "GitHub: исчерпан лимит запросов, повторите через час",
@@ -91,9 +90,9 @@ public sealed class GitHubClient
     }
 
     /// <summary>Все репозитории, к которым есть доступ: свои, где соавтор, и организаций.</summary>
-    public async Task<List<GitHubRepo>> ListRepos(CancellationToken ct)
+    public async Task<(List<RepoInfo> Repos, bool Truncated)> ListRepos(CancellationToken ct)
     {
-        var list = new List<GitHubRepo>();
+        var list = new List<RepoInfo>();
         for (var page = 1; page <= 20; page++)
         {
             using var doc = await GetJson($"user/repos?per_page=100&page={page}&affiliation=owner,collaborator,organization_member&sort=pushed", ct);
@@ -101,23 +100,23 @@ public sealed class GitHubClient
             foreach (var r in doc.RootElement.EnumerateArray())
             {
                 n++;
-                list.Add(new GitHubRepo(
+                list.Add(new RepoInfo(
                     S(r, "full_name"),
                     r.TryGetProperty("private", out var p) && p.ValueKind == JsonValueKind.True,
                     S(r, "language"),
                     S(r, "default_branch"),
                     DateTime.TryParse(S(r, "pushed_at"), null, System.Globalization.DateTimeStyles.AdjustToUniversal, out var d) ? d : null));
             }
-            if (n < 100) break;
+            if (n < 100) return (list, false);
         }
-        return list;
+        return (list, true);
     }
 
-    public async Task<GitHubRepo> GetRepo(string fullName, CancellationToken ct)
+    public async Task<RepoInfo> GetRepo(string fullName, CancellationToken ct)
     {
         using var doc = await GetJson("repos/" + fullName, ct);
         var r = doc.RootElement;
-        return new GitHubRepo(S(r, "full_name"), r.TryGetProperty("private", out var p) && p.ValueKind == JsonValueKind.True,
+        return new RepoInfo(S(r, "full_name"), r.TryGetProperty("private", out var p) && p.ValueKind == JsonValueKind.True,
             S(r, "language"), S(r, "default_branch"), null);
     }
 
@@ -156,9 +155,4 @@ public sealed class GitHubClient
 
     private static string S(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
-}
-
-public sealed class GitHubException(int status, string message) : Exception(message)
-{
-    public int Status { get; } = status;
 }

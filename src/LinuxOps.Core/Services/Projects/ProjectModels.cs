@@ -2,11 +2,17 @@ using System.Text.Json.Serialization;
 
 namespace LinuxOps.Services.Projects;
 
-/// <summary>Проект во вкладке «Проекты»: репозиторий GitHub и где он развёрнут.</summary>
+/// <summary>Проект во вкладке «Проекты»: репозиторий GitHub или GitLab и где он развёрнут.</summary>
 public sealed class ProjectConfig
 {
-    /// <summary>«владелец/имя».</summary>
+    /// <summary>«владелец/имя»; в GitLab — путь со всеми группами.</summary>
     public string Repo { get; set; } = "";
+    /// <summary>github или gitlab. Нет в файле (до 0.3.69) — GitHub.</summary>
+    public string Source { get; set; } = RepoSources.GitHub;
+    /// <summary>Адрес GitLab, с которого добавлен проект; у GitHub пусто.</summary>
+    public string Server { get; set; } = "";
+    [JsonIgnore] public string Key => RepoSources.Key(Source, Server, Repo);
+    [JsonIgnore] public string SourceName => RepoSources.Name(Source, Server);
     public List<ProjectDeploy> Deploys { get; set; } = new();
 }
 
@@ -100,6 +106,8 @@ public sealed class DepItem
 public sealed class ProjectReport
 {
     public string Repo { get; set; } = "";
+    /// <summary>Проект, к которому относится отчёт (<see cref="ProjectConfig.Key"/>).</summary>
+    public string Key { get; set; } = "";
     public string Branch { get; set; } = "";
     public string Commit { get; set; } = "";
     public DateTime CheckedAt { get; set; }

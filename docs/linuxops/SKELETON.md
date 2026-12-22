@@ -20,7 +20,7 @@
 
 ## Ключевые типы
 
-- `SshRunner` / `SshAuth` / `SftpBrowser`
+- `SshRunner` / `SshAuth` (пароль — `SshPasswordAuth`: password и keyboard-interactive) / `SftpBrowser`
 - `PlanRunner` — план параллельно (до 4 хостов), отмена и прогресс
 - `UserProvisioning` + `AddUserWindow` — учётка на отмеченных хостах; с ключом и sudo — `/etc/sudoers.d/linuxops-<логин>` NOPASSWD, без ключа — группа sudo/wheel
 - `UserListStore` + `UserListWindow` — базовый список пользователей

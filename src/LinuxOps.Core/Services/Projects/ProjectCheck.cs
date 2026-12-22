@@ -7,7 +7,7 @@ using LinuxOps.Models;
 namespace LinuxOps.Services.Projects;
 
 /// <summary>
-/// Проверка проекта: файлы зависимостей основной ветки репозитория (GitHub) и, если указаны, развёртывания на хостах →
+/// Проверка проекта: файлы зависимостей основной ветки репозитория (GitHub или GitLab) и, если указаны, развёртывания на хостах →
 /// уязвимости по OSV.dev (NuGet / PyPI / npm), последняя версия в реестре (NuGet, PyPI, npm), базовые образы Docker —
 /// поддержка ветки и выпуск новее. С ПК оператора, через его прокси; наружу уходят только имена пакетов и версии.
 /// Ответы баз хранятся сутки (тот же кэш, что у сверки «Версий ПО»).
@@ -19,18 +19,17 @@ public static partial class ProjectCheck
 
     public static async Task<ProjectReport> Run(ProjectConfig project, IReadOnlyList<HostConfig> hosts, Action<string>? progress, CancellationToken ct)
     {
-        var report = new ProjectReport { Repo = project.Repo, CheckedAt = DateTime.Now };
-        var gh = GitHubClient.FromSettings()
-                 ?? throw new InvalidOperationException("Не задан токен GitHub: ⚙ Настройки → «Проекты (GitHub)».");
+        var report = new ProjectReport { Repo = project.Repo, Key = project.Key, CheckedAt = DateTime.Now };
+        var source = RepoSources.For(project);
 
         // ---------- репозиторий ----------
         progress?.Invoke("чтение репозитория");
-        var repo = await gh.GetRepo(project.Repo, ct);
+        var repo = await source.GetRepo(project.Repo, ct);
         report.Branch = repo.DefaultBranch;
-        try { report.Commit = (await gh.BranchHead(project.Repo, repo.DefaultBranch, ct)).Sha; }
-        catch (GitHubException) { /* без хэша коммита отчёт всё равно полезен */ }
-        var (all, truncated) = await gh.Tree(project.Repo, repo.DefaultBranch, ct);
-        if (truncated) report.Problems.Add("GitHub отдал не всё дерево репозитория (слишком большое) — часть файлов могла не попасть");
+        try { report.Commit = (await source.BranchHead(project.Repo, repo.DefaultBranch, ct)).Sha; }
+        catch (RepoException) { /* без хэша коммита отчёт всё равно полезен */ }
+        var (all, truncated) = await source.Tree(project.Repo, repo.DefaultBranch, ct);
+        if (truncated) report.Problems.Add($"{source.Name} отдал не всё дерево репозитория (слишком большое) — часть файлов могла не попасть");
         var manifests = all.Where(DepParsers.IsManifest).OrderBy(p => p, StringComparer.Ordinal).ToList();
         if (manifests.Count > MaxFiles)
         {
@@ -46,8 +45,8 @@ public static partial class ProjectCheck
             var loaded = await Task.WhenAll(manifests.Select(async path =>
             {
                 await gate.WaitAsync(ct);
-                try { return (path, text: await gh.File(project.Repo, repo.DefaultBranch, path, ct), error: ""); }
-                catch (Exception ex) when (ex is GitHubException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+                try { return (path, text: await source.File(project.Repo, repo.DefaultBranch, path, ct), error: ""); }
+                catch (Exception ex) when (ex is RepoException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
                 { return (path, text: "", error: ex.Message); }
                 finally { gate.Release(); }
             }));

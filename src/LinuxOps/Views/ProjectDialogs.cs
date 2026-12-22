@@ -7,7 +7,7 @@ using LinuxOps.Services.Projects;
 
 namespace LinuxOps.Views;
 
-/// <summary>Окна вкладки «Проекты»: выбор репозиториев GitHub и развёртывания проекта на хостах.</summary>
+/// <summary>Окна вкладки «Проекты»: выбор репозиториев GitHub / GitLab и развёртывания проекта на хостах.</summary>
 public static class ProjectDialogs
 {
     private static Window NewWindow(Window owner, string title, double width) => new()
@@ -36,49 +36,72 @@ public static class ProjectDialogs
     }
 
     /// <summary>Репозитории, к которым есть доступ, с галками; уже добавленные отмечены и недоступны. null — отмена.</summary>
-    public static List<string>? PickRepos(Window owner, List<GitHubRepo> repos, HashSet<string> have)
+    public static List<RepoInfo>? PickRepos(Window owner, List<RepoInfo> repos, HashSet<string> have, List<string> problems)
     {
-        List<string>? result = null;
+        List<RepoInfo>? result = null;
         var window = NewWindow(owner, "Добавить проекты", 620);
         AutomationProperties.SetAutomationId(window, "PickReposDialog");
         var root = new DockPanel { Margin = new Thickness(18, 14, 18, 14) };
-        var head = new TextBlock { Text = $"Репозитории GitHub, к которым есть доступ: {repos.Count}", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+        var head = new TextBlock { Text = $"Репозитории, к которым есть доступ: {repos.Count}", FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
         DockPanel.SetDock(head, Dock.Top);
         root.Children.Add(head);
         var hint = Muted("Отметьте проекты для проверки. В репозиториях ничего не меняется — читаются только файлы зависимостей основной ветки.", new Thickness(0, 0, 0, 10));
         DockPanel.SetDock(hint, Dock.Top);
         root.Children.Add(hint);
+        if (problems.Count > 0)
+        {
+            var warn = new TextBlock { Text = string.Join("\n", problems), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) };
+            warn.SetResourceReference(TextBlock.ForegroundProperty, "WarnBrush");
+            AutomationProperties.SetAutomationId(warn, "PickProblems");
+            DockPanel.SetDock(warn, Dock.Top);
+            root.Children.Add(warn);
+        }
+        var filterRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var filterLabel = new TextBlock { Text = "Найти:", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var filter = new TextBox { Height = 28, VerticalContentAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAutomationId(filter, "PickFilter");
+        AutomationProperties.SetName(filter, "Найти проект");
+        filterRow.Children.Add(filterLabel);
+        filterRow.Children.Add(filter);
+        DockPanel.SetDock(filterRow, Dock.Top);
+        root.Children.Add(filterRow);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
 
         var list = new StackPanel();
-        var boxes = new List<(CheckBox Box, GitHubRepo Repo)>();
+        var boxes = new List<(CheckBox Box, RepoInfo Repo)>();
         foreach (var r in repos.OrderBy(r => r.FullName, StringComparer.OrdinalIgnoreCase))
         {
-            var added = have.Contains(r.FullName);
+            var added = have.Contains(r.Key);
             var line = new StackPanel { Orientation = Orientation.Horizontal };
             line.Children.Add(new TextBlock { Text = r.FullName, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-            var meta = string.Join(" · ", new[] { r.Private ? "закрытый" : "открытый", r.Language, added ? "уже добавлен" : "" }.Where(s => s.Length > 0));
+            var meta = string.Join(" · ", new[] { r.SourceName, r.Private ? "закрытый" : "открытый", r.Language, added ? "уже добавлен" : "" }.Where(s => s.Length > 0));
             line.Children.Add(Muted("   " + meta, new Thickness(0)));
             var cb = new CheckBox { Content = line, IsChecked = added, IsEnabled = !added, Margin = new Thickness(0, 3, 0, 3) };
-            AutomationProperties.SetAutomationId(cb, "Repo_" + r.FullName);
+            AutomationProperties.SetAutomationId(cb, "Repo_" + r.Key);
             AutomationProperties.SetName(cb, r.FullName);
             boxes.Add((cb, r));
             list.Children.Add(cb);
         }
-        var scroll = new ScrollViewer { Content = list, MaxHeight = 420, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var scroll = new ScrollViewer { Content = list, Height = Math.Min(420, Math.Max(60, repos.Count * 26)), VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         root.Children.Add(scroll);
 
         var all = Btn("Отметить все");
+        all.ToolTip = "Отмечает показанные: с учётом «Найти»";
         AutomationProperties.SetAutomationId(all, "PickAll");
-        all.Click += (_, _) => { foreach (var (b, _) in boxes) if (b.IsEnabled) b.IsChecked = true; };
+        all.Click += (_, _) => { foreach (var (b, _) in boxes) if (b.IsEnabled && b.Visibility == Visibility.Visible) b.IsChecked = true; };
+        filter.TextChanged += (_, _) =>
+        {
+            foreach (var (b, r) in boxes)
+                b.Visibility = $"{r.FullName} {r.SourceName}".Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        };
         var ok = Btn("Добавить", primary: true, isDefault: true);
         AutomationProperties.SetAutomationId(ok, "PickOk");
         ok.Click += (_, _) =>
         {
-            result = boxes.Where(x => x.Box.IsEnabled && x.Box.IsChecked == true).Select(x => x.Repo.FullName).ToList();
+            result = boxes.Where(x => x.Box.IsEnabled && x.Box.IsChecked == true).Select(x => x.Repo).ToList();
             window.DialogResult = true;
         };
         buttons.Children.Add(all);
