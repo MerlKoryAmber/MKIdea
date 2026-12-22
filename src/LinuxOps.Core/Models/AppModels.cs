@@ -183,6 +183,16 @@ public sealed class AppDefaults
     public string GitLabToken { get; set; } = "";
     /// <summary>Не проверять сертификат GitLab (самоподписанный).</summary>
     public bool GitLabIgnoreCert { get; set; }
+    /// <summary>Exchange для вкладки «Mail»: адрес EWS, учётка поиска (пароль — DPAPI), контроллер домена.</summary>
+    public string MailUrl { get; set; } = "";
+    public string MailUser { get; set; } = "";
+    public string MailPassword { get; set; } = "";
+    public bool MailIgnoreCert { get; set; }
+    public string MailDirectory { get; set; } = "";
+    public bool MailShellBasic { get; set; }
+    /// <summary>Вход под текущей учёткой Windows: MailUser и MailPassword не используются.</summary>
+    public bool MailCurrentUser { get; set; }
+    public List<LinuxOps.Services.Mail.MailSavedQuery> MailQueries { get; set; } = [];
 }
 
 /// <summary>Хост Windows в Inventory — подключение по RDP во вкладке «Подключения». Пароль не хранится.</summary>

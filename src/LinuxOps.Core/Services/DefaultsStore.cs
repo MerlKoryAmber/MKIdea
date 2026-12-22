@@ -207,6 +207,40 @@ public static class DefaultsStore
         }
     }
 
+    /// <summary>Подключение к Exchange для «Mail»; пароль в файле — DPAPI, не расшифровался — пусто.</summary>
+    public static LinuxOps.Services.Mail.MailServer Mail
+    {
+        get
+        {
+            var d = Load();
+            var p = Unprotect(d.MailPassword);
+            return new(d.MailUrl, d.MailUser, p.StartsWith(PasswordPrefix, StringComparison.Ordinal) ? "" : p, d.MailIgnoreCert, d.MailDirectory, d.MailShellBasic, d.MailCurrentUser);
+        }
+        set
+        {
+            var defaults = Load();
+            defaults.MailUrl = value.Url;
+            defaults.MailUser = value.User;
+            defaults.MailPassword = Protect(value.Password);
+            defaults.MailIgnoreCert = value.IgnoreCert;
+            defaults.MailDirectory = value.Directory;
+            defaults.MailShellBasic = value.ShellBasic;
+            defaults.MailCurrentUser = value.Current;
+            Write(defaults);
+        }
+    }
+
+    public static List<LinuxOps.Services.Mail.MailSavedQuery> MailQueries
+    {
+        get => Load().MailQueries ?? [];
+        set
+        {
+            var defaults = Load();
+            defaults.MailQueries = value;
+            Write(defaults);
+        }
+    }
+
     public static List<LinuxOps.Services.Projects.ProjectConfig> Projects
     {
         get => Load().Projects;

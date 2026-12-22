@@ -48,6 +48,7 @@ public static class Program
     public static int Main(string[] args)
     {
         if (args.Length >= 1 && args[0] == "--console") return ConsoleMode.Run(args[1..]);
+        if (args is ["--exchange"]) return ExchangeMode.Run();
         if (args.Length < 2)
         {
             Console.Error.WriteLine("LinuxOps.PsHost запускается из LinuxOps.");

@@ -1,0 +1,61 @@
+<Window x:Class="LinuxOps.Views.MailPstWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Выгрузка ящиков в PST" Width="980" Height="640" MinWidth="820" MinHeight="520"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" AutomationProperties.AutomationId="MailPstWindow">
+  <Window.Resources>
+    <Style x:Key="Lbl" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/><Setter Property="Margin" Value="0,0,0,3"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+    </Style>
+    <Style x:Key="Fld" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Height" Value="28"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="16,12">
+    <TextBlock DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10"
+               Text="PST делает сам Exchange и выгружает ящик целиком или письма по условиям ниже — не отмеченные в списке (для них есть «В .eml»). Файлы пишет сервер: группе «Exchange Trusted Subsystem» нужны права на запись в сетевую папку. Учётке нужна роль «Mailbox Import Export»."/>
+    <Grid DockPanel.Dock="Top">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Ящики: по одному в строке" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="BoxesBox" AcceptsReturn="True" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" MinHeight="124" MaxHeight="124" AutomationProperties.AutomationId="PstBoxes" AutomationProperties.Name="Ящики"/>
+      </DockPanel>
+      <StackPanel Grid.Column="2">
+        <TextBlock Text="Сетевая папка" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="FolderBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="PstFolder" AutomationProperties.Name="Сетевая папка" ToolTip="Например \\server\mail-export"/>
+        <Grid Margin="0,8,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="100"/><ColumnDefinition Width="8"/><ColumnDefinition Width="100"/><ColumnDefinition Width="8"/><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <StackPanel><TextBlock Text="С даты" Style="{StaticResource Lbl}"/>
+            <TextBox x:Name="FromBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="PstFrom" AutomationProperties.Name="С даты" ToolTip="дд.мм.гггг; пусто — без ограничения"/></StackPanel>
+          <StackPanel Grid.Column="2"><TextBlock Text="По дату" Style="{StaticResource Lbl}"/>
+            <TextBox x:Name="ToBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="PstTo" AutomationProperties.Name="По дату" ToolTip="дд.мм.гггг включительно; пусто — без ограничения"/></StackPanel>
+          <StackPanel Grid.Column="4"><TextBlock Text="Отправитель (адрес целиком)" Style="{StaticResource Lbl}"/>
+            <TextBox x:Name="SenderBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="PstSender" AutomationProperties.Name="Отправитель"/></StackPanel>
+          <StackPanel Grid.Column="6"><TextBlock Text="Тема (часть)" Style="{StaticResource Lbl}"/>
+            <TextBox x:Name="SubjectBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="PstSubject" AutomationProperties.Name="Тема"/></StackPanel>
+        </Grid>
+        <CheckBox x:Name="ArchiveBox" Content="И архивный ящик, отдельным файлом" Margin="0,10,0,0" AutomationProperties.AutomationId="PstArchive"/>
+      </StackPanel>
+    </Grid>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,10,0,6">
+      <Button x:Name="StartBtn" Content="Выгрузить" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="100" Margin="0,0,6,0" Click="Start_Click" AutomationProperties.AutomationId="PstStart"/>
+      <Button x:Name="RefreshBtn" Content="Показать задания" Style="{StaticResource Btn}" Height="28" MinWidth="130" Margin="0,0,6,0" Click="Refresh_Click" AutomationProperties.AutomationId="PstRefresh"/>
+      <Button x:Name="ClearBtn" Content="Убрать завершённые" Style="{StaticResource Btn}" Height="28" MinWidth="140" Click="Clear_Click" IsEnabled="False" AutomationProperties.AutomationId="PstClear"
+              ToolTip="Убирает записи о заданиях из Exchange. Файлы PST остаются"/>
+    </StackPanel>
+    <TextBlock x:Name="StatusText" DockPanel.Dock="Top" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Margin="0,0,0,2" AutomationProperties.AutomationId="PstStatus"/>
+    <TextBlock x:Name="ErrorText" DockPanel.Dock="Top" FontSize="11.5" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" Margin="0,0,0,4" AutomationProperties.AutomationId="PstErrors"/>
+    <ListView x:Name="Rows" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="PstRows">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Header="Ящик" Width="150" DisplayMemberBinding="{Binding Mailbox}"/>
+          <GridViewColumn Header="Состояние" Width="150" DisplayMemberBinding="{Binding StatusText}"/>
+          <GridViewColumn Header="Ход" Width="60" DisplayMemberBinding="{Binding PercentText}"/>
+          <GridViewColumn Header="Писем" Width="60" DisplayMemberBinding="{Binding Items}"/>
+          <GridViewColumn Header="Файл" Width="400" DisplayMemberBinding="{Binding File}"/>
+          <GridViewColumn Header="Подробности" Width="300" DisplayMemberBinding="{Binding Detail}"/>
+        </GridView>
+      </ListView.View>
+    </ListView>
+  </DockPanel>
+</Window>

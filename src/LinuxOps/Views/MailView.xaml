@@ -1,0 +1,198 @@
+<UserControl x:Class="LinuxOps.Views.MailView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AutomationProperties.AutomationId="MailView">
+  <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="BoolVis"/>
+    <Style x:Key="HideEmpty" TargetType="TextBlock">
+      <Style.Triggers>
+        <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="Lbl" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Margin" Value="0,7,0,3"/>
+      <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+    </Style>
+    <Style x:Key="Fld" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Height" Value="28"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+  </UserControl.Resources>
+  <Grid Margin="24,18">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="320"/>
+      <ColumnDefinition Width="12"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
+
+    <!-- условия -->
+    <Border Style="{StaticResource Surface}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource SurfaceHeader}">
+          <StackPanel>
+            <TextBlock Text="Поиск писем" Style="{StaticResource SectionTitle}"/>
+            <TextBlock Text="{Binding Connection}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"
+                       ToolTip="{Binding Connection}" AutomationProperties.AutomationId="MailConnection"/>
+          </StackPanel>
+        </Border>
+        <WrapPanel DockPanel.Dock="Bottom" Margin="12,8,6,10">
+          <Button Content="Найти" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="90" Margin="0,0,6,0" Command="{Binding SearchCommand}"
+                  AutomationProperties.AutomationId="MailSearch"/>
+          <Button Content="Стоп" Style="{StaticResource Btn}" Height="28" MinWidth="64" Margin="0,0,6,0" Command="{Binding StopCommand}"
+                  AutomationProperties.AutomationId="MailStop"/>
+          <Button Content="Подключение…" Style="{StaticResource Btn}" Height="28" MinWidth="110" Command="{Binding ConnectCommand}"
+                  AutomationProperties.AutomationId="MailConnect" ToolTip="Сервер Exchange, учётка поиска и контроллер домена"/>
+        </WrapPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" PreviewKeyDown="Conditions_KeyDown">
+          <StackPanel Margin="12,4,12,8">
+            <TextBlock Text="Запрос" Style="{StaticResource Lbl}"/>
+            <ComboBox ItemsSource="{Binding Queries}" SelectedItem="{Binding SavedQuery}" DisplayMemberPath="Title" Height="28"
+                      AutomationProperties.AutomationId="MailQueries" AutomationProperties.Name="Запрос" ToolTip="Готовые и сохранённые (★) запросы. «Новый запрос» очищает условия"/>
+            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+              <Button Content="Сохранить запрос…" Style="{StaticResource Btn}" Height="26" MinWidth="130" Margin="0,0,6,0" Command="{Binding SaveQueryCommand}" AutomationProperties.AutomationId="MailQuerySave"/>
+              <Button Content="Убрать" Style="{StaticResource Btn}" Height="26" MinWidth="70" Command="{Binding DeleteQueryCommand}" AutomationProperties.AutomationId="MailQueryDelete"
+                      ToolTip="Убрать сохранённый запрос из списка. Письма не затрагиваются"/>
+            </StackPanel>
+            <TextBlock Text="Где искать" Style="{StaticResource Lbl}"/>
+            <ComboBox ItemsSource="{Binding Scopes}" SelectedItem="{Binding Scope}" DisplayMemberPath="Title" Height="28"
+                      AutomationProperties.AutomationId="MailScope" AutomationProperties.Name="Где искать"/>
+            <StackPanel Visibility="{Binding NeedsScopeValue, Converter={StaticResource BoolVis}}">
+              <TextBlock Text="{Binding ScopeHint}" Style="{StaticResource Lbl}"/>
+              <TextBox Text="{Binding ScopeValue, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="110"
+                       VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailScopeValue" AutomationProperties.Name="Ящики, группа, OU или база"/>
+            </StackPanel>
+            <TextBlock Text="Искать везде" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Anywhere, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailAnywhere" AutomationProperties.Name="Искать везде"
+                     ToolTip="Слово или фраза в теме, тексте, у отправителя, среди получателей, в имени вложения и внутри файлов (Word, Excel, PowerPoint, PDF с текстом, RTF, TXT, CSV) — достаточно одного совпадения. Несколько — через «;», это «или». Поля ниже сужают найденное. Получатель — как показан в письме: имя или адрес"/>
+            <ComboBox ItemsSource="{Binding WordModes}" SelectedItem="{Binding Words}" DisplayMemberPath="Title" Height="28" Margin="0,6,0,0"
+                      AutomationProperties.AutomationId="MailWords" AutomationProperties.Name="Несколько слов"
+                      ToolTip="Как понимать несколько слов в «Искать везде» и «Текст письма». Фразы через «;» — всегда «или»"/>
+            <TextBlock Text="Период" Style="{StaticResource Lbl}"/>
+            <ComboBox ItemsSource="{Binding Periods}" SelectedItem="{Binding Period}" DisplayMemberPath="Title" Height="28"
+                      AutomationProperties.AutomationId="MailPeriod" AutomationProperties.Name="Период"/>
+            <Grid Margin="0,6,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="с" VerticalAlignment="Center" Margin="0,0,6,0"/>
+              <TextBox Grid.Column="1" Text="{Binding DateFrom, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                       AutomationProperties.AutomationId="MailDateFrom" AutomationProperties.Name="Дата с" ToolTip="дд.мм.гггг; пусто — без ограничения"/>
+              <TextBlock Grid.Column="2" Text="по" VerticalAlignment="Center" Margin="8,0,6,0"/>
+              <TextBox Grid.Column="3" Text="{Binding DateTo, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                       AutomationProperties.AutomationId="MailDateTo" AutomationProperties.Name="Дата по" ToolTip="дд.мм.гггг включительно; пусто — без ограничения"/>
+            </Grid>
+            <TextBlock Text="Отправитель" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Sender, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailSender" AutomationProperties.Name="Отправитель" ToolTip="Часть адреса или имени; несколько — через «;»"/>
+            <TextBlock Text="Получатель" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Recipient, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailRecipient" AutomationProperties.Name="Получатель" ToolTip="Кому, копия и скрытая копия; несколько — через «;». Медленнее: адреса сверяются у каждого подошедшего письма"/>
+            <TextBlock Text="Тема" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Subject, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailSubject" AutomationProperties.Name="Тема" ToolTip="Часть темы; несколько — через «;»"/>
+            <TextBlock Text="Текст письма" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailText" AutomationProperties.Name="Текст письма" ToolTip="Слово или фраза, без учёта регистра. Exchange ищет с начала слова: «договор» найдёт «договора», «говор» — нет. Ищет и внутри вложений: Word, Excel, PowerPoint, PDF с текстом. Несколько — через «;», это «или»"/>
+            <TextBlock Text="Имя вложения" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Attachment, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailAttachment" AutomationProperties.Name="Имя вложения" ToolTip="Часть имени или маска *.docm; несколько — через «;»"/>
+            <CheckBox Content="Только с вложениями" IsChecked="{Binding HasAttachments}" Margin="0,8,0,0" AutomationProperties.AutomationId="MailHasAtt"/>
+            <TextBlock Text="Размер от, КБ" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding MinSize, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailMinSize" AutomationProperties.Name="Размер от, КБ" ToolTip="Целое число, 1024 = 1 МБ"/>
+            <TextBlock Text="Папка" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding Folder, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailFolder" AutomationProperties.Name="Папка" ToolTip="Часть имени или пути папки, например «Входящие»; несколько — через «;»"/>
+            <TextBlock Text="Message-ID" Style="{StaticResource Lbl}"/>
+            <TextBox Text="{Binding MessageId, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailMessageId" AutomationProperties.Name="Message-ID" ToolTip="Точный Message-ID из заголовков письма"/>
+            <CheckBox Content="Искать и в персональном архиве" ToolTip="Архивный ящик Exchange (In-Place Archive), если он включён у пользователя. Файлы PST на компьютерах не просматриваются" IsChecked="{Binding Archive}" Margin="0,10,0,0" AutomationProperties.AutomationId="MailArchive"/>
+            <CheckBox Content="И среди удалённых, восстановимых" IsChecked="{Binding Recoverable}" Margin="0,6,0,0" AutomationProperties.AutomationId="MailRecoverable"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+
+    <!-- найденное -->
+    <Border Grid.Column="2" Style="{StaticResource Surface}">
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Style="{StaticResource SurfaceHeader}">
+          <StackPanel>
+            <DockPanel>
+              <TextBlock Text="Найденные письма" Style="{StaticResource SectionTitle}"/>
+              <TextBlock Text="{Binding Status}" Foreground="{DynamicResource MutedBrush}" FontSize="12" Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                         ToolTip="{Binding Status}" AutomationProperties.AutomationId="MailStatus"/>
+            </DockPanel>
+            <WrapPanel Margin="0,8,0,0">
+              <Button Content="Показать текст" Style="{StaticResource Btn}" Height="28" MinWidth="120" Margin="0,0,6,0" Command="{Binding OpenTextCommand}"
+                      AutomationProperties.AutomationId="MailOpen" ToolTip="Прочитать выбранное письмо. Просмотр пишется в History, письмо не помечается прочитанным"/>
+              <Button Content="Кому пришло…" Style="{StaticResource Btn}" Height="28" MinWidth="110" Margin="0,0,6,0" Command="{Binding TrackCommand}"
+                      AutomationProperties.AutomationId="MailTrack" ToolTip="Журнал доставки по выбранному письму: кому доставлено, кому нет и почему"/>
+              <Button Content="В .eml…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportEmlCommand}"
+                      AutomationProperties.AutomationId="MailEml" ToolTip="Выгрузить отмеченные письма файлами .eml, со вложениями"/>
+              <Button Content="В PST…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportPstCommand}"
+                      AutomationProperties.AutomationId="MailPst" ToolTip="Выгрузить ящики целиком или по условиям в PST силами Exchange"/>
+              <Button Content="Удалить…" Style="{StaticResource Btn}" Height="28" MinWidth="84" Margin="0,0,6,0" Command="{Binding DeleteCommand}"
+                      AutomationProperties.AutomationId="MailDelete" ToolTip="Удалить отмеченные письма из ящиков. Перед удалением — подтверждение и копия"/>
+              <Button Content="Удалить вложения…" Style="{StaticResource Btn}" Height="28" MinWidth="130" Margin="0,0,6,0" Command="{Binding DeleteAttachmentsCommand}"
+                      AutomationProperties.AutomationId="MailDelAtt" ToolTip="Убрать выбранные вложения из отмеченных писем. Сами письма остаются"/>
+              <Button Content="Отчёт…" Style="{StaticResource Btn}" Height="28" MinWidth="80" Command="{Binding ReportCommand}"
+                      AutomationProperties.AutomationId="MailReport" ToolTip="Сохранить найденное: HTML или CSV для Excel"/>
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Top" Margin="14,8,14,4">
+          <TextBlock Text="{Binding Summary}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailSummary"/>
+          <TextBlock Text="{Binding CheckedText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailChecked"/>
+          <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto">
+            <TextBlock Text="{Binding Problems}" FontSize="11.5" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" Margin="0,3,0,0"
+                       Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailProblems"/>
+          </ScrollViewer>
+          <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailEmpty"/>
+        </StackPanel>
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="6"/>
+            <RowDefinition Height="190" MinHeight="60"/>
+          </Grid.RowDefinitions>
+          <ListView ItemsSource="{Binding Hits}" SelectedItem="{Binding Selected, Mode=TwoWay}" Margin="8,0" Background="Transparent" BorderThickness="0"
+                    VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MailHits">
+            <ListView.View>
+              <GridView>
+                <GridViewColumn Width="34">
+                  <GridViewColumn.Header>
+                    <CheckBox x:Name="AllBox" Checked="AllBox_Changed" Unchecked="AllBox_Changed"
+                              AutomationProperties.AutomationId="MailCheckAll" AutomationProperties.Name="Отметить все" ToolTip="Отметить все"/>
+                  </GridViewColumn.Header>
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate>
+                      <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding DataContext.NotBusy, RelativeSource={RelativeSource AncestorType=ListView}}"
+                                AutomationProperties.AutomationId="MailCheck" AutomationProperties.Name="{Binding Hit.SubjectText}"/>
+                    </DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn x:Name="StateColumn" Header="Сделано" Width="0" DisplayMemberBinding="{Binding State}"/>
+                <GridViewColumn Header="Получено" Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"/>
+                <GridViewColumn Header="Ящик" Width="140" DisplayMemberBinding="{Binding Hit.Mailbox}"/>
+                <GridViewColumn Header="Отправитель" Width="165" DisplayMemberBinding="{Binding Hit.SenderText}"/>
+                <GridViewColumn Header="Тема" Width="173" DisplayMemberBinding="{Binding Hit.SubjectText}"/>
+                <GridViewColumn Header="Папка" Width="90" DisplayMemberBinding="{Binding Hit.Place}"/>
+                <GridViewColumn Header="Размер" Width="58" DisplayMemberBinding="{Binding Hit.SizeText}"/>
+                <GridViewColumn Header="Влож." Width="66" DisplayMemberBinding="{Binding Hit.AttachText}"/>
+              </GridView>
+            </ListView.View>
+          </ListView>
+          <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent"/>
+          <TextBox Grid.Row="2" Text="{Binding Details, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Margin="8,0,8,8"
+                   VerticalContentAlignment="Top" AutomationProperties.AutomationId="MailDetails" AutomationProperties.Name="Письмо"/>
+        </Grid>
+      </DockPanel>
+    </Border>
+  </Grid>
+</UserControl>

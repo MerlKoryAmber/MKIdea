@@ -1,0 +1,53 @@
+<Window x:Class="LinuxOps.Views.MailAttachWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Удаление вложений" Width="960" Height="640" MinWidth="780" MinHeight="500"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" AutomationProperties.AutomationId="MailAttachWindow">
+  <DockPanel Margin="16,12">
+    <TextBlock DockPanel.Dock="Top" FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,8"
+               Text="Отметьте, какие вложения убрать. Сами письма остаются в ящиках: текст, дата и пометка о прочтении не меняются. Вернуть вложение Exchange не может — только из копии .eml."/>
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <TextBlock Text="Маска имени" VerticalAlignment="Center" Margin="0,0,8,0"/>
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button Content="Отметить" Style="{StaticResource Btn}" Height="28" MinWidth="90" Margin="6,0,0,0" Click="Mask_Click" AutomationProperties.AutomationId="AttMaskSet" ToolTip="Добавить к отмеченным вложения, подходящие под маску"/>
+        <Button Content="Снять все" Style="{StaticResource Btn}" Height="28" MinWidth="90" Margin="6,0,0,0" Click="Clear_Click" AutomationProperties.AutomationId="AttClear"/>
+      </StackPanel>
+      <TextBox x:Name="MaskBox" Height="28" VerticalContentAlignment="Center" AutomationProperties.AutomationId="AttMask" AutomationProperties.Name="Маска имени" ToolTip="Часть имени или маска *.docm; несколько — через «;»"/>
+    </DockPanel>
+    <TextBlock x:Name="ErrorText" DockPanel.Dock="Top" FontSize="11.5" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" MaxHeight="70" Margin="0,0,0,4" AutomationProperties.AutomationId="AttErrors"/>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+      <TextBlock x:Name="CountText" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="0,0,0,8" AutomationProperties.AutomationId="AttCount"/>
+      <CheckBox x:Name="CopyBox" Content="Сначала выгрузить копию писем в .eml — без копии вложения не удаляются" IsChecked="True" AutomationProperties.AutomationId="AttCopy"/>
+      <DockPanel Margin="22,6,0,8">
+        <Button DockPanel.Dock="Right" Content="Обзор…" Style="{StaticResource Btn}" Height="28" MinWidth="80" Margin="6,0,0,0" Click="Browse_Click" IsEnabled="{Binding IsChecked, ElementName=CopyBox}"/>
+        <TextBox x:Name="FolderBox" Height="28" VerticalContentAlignment="Center" IsEnabled="{Binding IsChecked, ElementName=CopyBox}" AutomationProperties.AutomationId="AttFolder" AutomationProperties.Name="Папка для копии"/>
+      </DockPanel>
+      <CheckBox x:Name="NoteBox" Content="Дописать в конец письма, какие вложения удалены и когда (меняет текст письма)" AutomationProperties.AutomationId="AttNote"/>
+      <DockPanel Margin="0,10,0,0" LastChildFill="False">
+        <TextBlock Text="Чтобы подтвердить, введите число отмеченных вложений:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBox x:Name="NumberBox" Width="80" Height="28" VerticalContentAlignment="Center" TextChanged="Number_Changed" AutomationProperties.AutomationId="AttNumber" AutomationProperties.Name="Число вложений"/>
+        <Button DockPanel.Dock="Right" Content="Отмена" Style="{StaticResource Btn}" Height="30" MinWidth="100" Margin="8,0,0,0" IsCancel="True" AutomationProperties.AutomationId="AttCancel"/>
+        <Button x:Name="OkBtn" DockPanel.Dock="Right" Content="Удалить вложения" Style="{StaticResource BtnPrimary}" Height="30" MinWidth="140" Click="Ok_Click" IsEnabled="False" AutomationProperties.AutomationId="AttOk"/>
+      </DockPanel>
+    </StackPanel>
+    <ListView x:Name="Rows" Background="Transparent" BorderThickness="0" VirtualizingPanel.IsVirtualizing="True" AutomationProperties.AutomationId="AttRows">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Width="34">
+            <GridViewColumn.CellTemplate>
+              <DataTemplate>
+                <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding Free}" AutomationProperties.AutomationId="AttCheck" AutomationProperties.Name="{Binding File.Name}"/>
+              </DataTemplate>
+            </GridViewColumn.CellTemplate>
+          </GridViewColumn>
+          <GridViewColumn Header="Вложение" Width="190" DisplayMemberBinding="{Binding File.Name}"/>
+          <GridViewColumn Header="Размер" Width="64" DisplayMemberBinding="{Binding File.SizeText}"/>
+          <GridViewColumn Header="Письмо" Width="160" DisplayMemberBinding="{Binding File.Hit.SubjectText}"/>
+          <GridViewColumn Header="Ящик" Width="138" DisplayMemberBinding="{Binding File.Hit.Mailbox}"/>
+          <GridViewColumn Header="Получено" Width="112" DisplayMemberBinding="{Binding File.Hit.ReceivedText}"/>
+          <GridViewColumn Header="Примечание" Width="205" DisplayMemberBinding="{Binding File.Note}"/>
+        </GridView>
+      </ListView.View>
+    </ListView>
+  </DockPanel>
+</Window>

@@ -1,0 +1,334 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net.Http;
+using System.Xml.Linq;
+
+namespace LinuxOps.Services.Mail;
+
+/// <summary>
+/// Поиск писем по ящикам Exchange. Только чтение: письма не меняются и не помечаются прочитанными.
+/// Условия проверяет сам Exchange (точно, частью слова); имя вложения и адрес получателя он по условию не находит — их сверяем здесь.
+/// </summary>
+public static class MailSearch
+{
+    public const string StoreMail = "Почта", StoreArchive = "Архив", StoreRecoverable = "Удалённые (восстановимые)";
+    private const int Parallel = 4, FoldersPerCall = 10, PageSize = 100, ItemsPerGet = 50, ItemsWithBody = 10;
+    private static readonly XNamespace T = EwsClient.T, M = EwsClient.M;
+
+    private sealed record Folder(XElement Id, string Path, string Store);
+
+    public static async Task<MailReport> Run(MailServer server, string scope, IReadOnlyList<MailBox> boxes, MailQuery q,
+        Action<string>? progress, Action<IReadOnlyList<MailHit>>? found, CancellationToken ct)
+    {
+        if (q.Problem() is { } bad) throw new InvalidOperationException(bad);
+        var report = new MailReport { Server = new Uri(server.Url).Host, Account = server.User, Scope = scope, Query = q, Requested = boxes.Count };
+        using var ews = new EwsClient(server);
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var hits = new ConcurrentBag<MailHit>();
+        var results = new ConcurrentBag<MailBoxResult>();
+        int total = 0, done = 0;
+        try
+        {
+            await System.Threading.Tasks.Parallel.ForEachAsync(boxes, new ParallelOptions { MaxDegreeOfParallelism = Parallel, CancellationToken = stop.Token }, async (box, token) =>
+            {
+                var mine = new List<MailHit>();
+                var notes = new List<string>();
+                var error = "";
+                try
+                {
+                    await Box(ews, box, q, notes, page =>
+                    {
+                        // предел общий на все ящики: лишнее не берём, остальные запросы останавливаем
+                        var take = Math.Min(page.Count, q.Limit - (Interlocked.Add(ref total, page.Count) - page.Count));
+                        if (take > 0)
+                        {
+                            var part = page.Take(take).ToList();
+                            mine.AddRange(part);
+                            found?.Invoke(part);
+                        }
+                        if (take < page.Count) { report.Truncated = true; stop.Cancel(); }
+                    }, token);
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { notes.Add("поиск остановлен — ящик проверен не полностью"); }
+                catch (EwsException ex) when (ex.Code is "Unauthorized" or "Redirect" || ex.Code.StartsWith("Http", StringComparison.Ordinal)) { stop.Cancel(); throw; }
+                catch (Exception ex) { error = Why(ex); }
+                foreach (var h in mine) hits.Add(h);
+                results.Add(new MailBoxResult(box, mine.Count, mine.Sum(h => h.Size), error, string.Join("; ", notes)));
+                progress?.Invoke($"ящиков {Interlocked.Increment(ref done)} из {boxes.Count}, писем {Math.Min(Volatile.Read(ref total), q.Limit)}");
+            });
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        report.Cancelled = ct.IsCancellationRequested;
+        // ящики, до которых не дошла очередь, в отчёте должны быть видны как непроверенные
+        var seen = results.Select(r => r.Box.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var b in boxes.Where(b => !seen.Contains(b.Address))) results.Add(new MailBoxResult(b, 0, 0, "не проверялся: поиск остановлен раньше", ""));
+        report.Boxes.AddRange(results.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
+        report.Hits.AddRange(hits.OrderByDescending(h => h.Received));
+        report.FinishedAt = DateTime.Now;
+        return report;
+    }
+
+    public static string Why(Exception ex) => ex switch
+    {
+        EwsException e => e.Message,
+        TaskCanceledException => "Exchange не ответил за 5 минут",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } =>
+            "сертификат Exchange не принят: поставьте сертификат своего ЦС или отметьте «Не проверять сертификат»",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "адрес Exchange не найден (DNS)",
+        HttpRequestException => "нет связи с Exchange: " + ex.Message,
+        _ => ex.Message
+    };
+
+    // ---------- один ящик ----------
+
+    private static async Task Box(EwsClient ews, MailBox box, MailQuery q, List<string> notes, Action<List<MailHit>> add, CancellationToken ct)
+    {
+        var folders = await Folders(ews, box.Address, "msgfolderroot", StoreMail, ct);
+        if (q.Archive) await Extra("archivemsgfolderroot", StoreArchive);
+        if (q.Recoverable)
+        {
+            await Extra("recoverableitemsroot", StoreRecoverable);
+            if (q.Archive) await Extra("archiverecoverableitemsroot", StoreRecoverable + ", архив");
+        }
+        if (q.Folder.Trim().Length > 0)
+        {
+            var want = MailQuery.Split(q.Folder);
+            folders = folders.Where(f => want.Any(w => f.Path.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToList();
+        }
+        // «Искать везде»: имён вложений Exchange по условию не находит — вторым проходом смотрим письма с вложениями; найденное дважды берём один раз
+        var anywhere = q.Terms(q.Anywhere);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var files = new Dictionary<(Folder, string), HashSet<string>>();
+        await Pass(q, []);
+        if (anywhere.Length > 0) await Pass(q with { Anywhere = "", HasAttachments = true }, anywhere);
+
+        // какие письма папки содержат фразу внутри вложений: спрашиваем индекс, только если такая фраза есть, и один раз на папку
+        async Task<HashSet<string>> InFiles(Folder folder, string phrases)
+        {
+            if (files.TryGetValue((folder, phrases), out var ids)) return ids;
+            files[(folder, phrases)] = ids = new(StringComparer.Ordinal);
+            try
+            {
+                for (var offset = 0; ;)
+                {
+                    var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly")),
+                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", 500), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
+                        new XElement(M + "ParentFolderIds", new XElement(folder.Id)), new XElement(M + "QueryString", MailQuery.FilesQuery(phrases))), box.Address, ct);
+                    var page = r.Descendants(T + "ItemId").Select(e => (string?)e.Attribute("Id") ?? "").ToList();
+                    ids.UnionWith(page);
+                    offset += page.Count;
+                    if (page.Count == 0 || (string?)r.Descendants(M + "RootFolder").FirstOrDefault()?.Attribute("IncludesLastItemInRange") != "false") return ids;
+                }
+            }
+            catch (EwsException ex) { notes.Add($"папка «{folder.Path}»: фразы внутри вложений не проверены — {ex.Message}"); return ids; }
+        }
+
+        async Task Pass(MailQuery pass, string[][] names)
+        {
+            var restriction = Restriction(pass);
+            foreach (var chunk in folders.Chunk(FoldersPerCall))
+            {
+                var left = chunk.ToList();
+                for (var offset = 0; left.Count > 0; offset += PageSize)
+                {
+                    var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), Shape,
+                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", PageSize), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
+                        restriction is null ? null : new XElement(restriction),
+                        new XElement(M + "SortOrder", new XElement(T + "FieldOrder", new XAttribute("Order", "Descending"), Field("item:DateTimeReceived"))),
+                        new XElement(M + "ParentFolderIds", left.Select(f => new XElement(f.Id)))), box.Address, ct);
+                    var answers = r.Element(M + "ResponseMessages")?.Elements().ToList() ?? [];
+                    var next = new List<Folder>();
+                    for (var i = 0; i < left.Count; i++)
+                    {
+                        var a = i < answers.Count ? answers[i] : null;
+                        if (a is null || (string?)a.Attribute("ResponseClass") == "Error")
+                        {
+                            notes.Add($"папка «{left[i].Path}»: {(a is null ? "нет ответа" : EwsClient.Explain((string?)a.Element(M + "ResponseCode") ?? "", (string?)a.Element(M + "MessageText") ?? ""))}");
+                            continue;
+                        }
+                        var root = a.Element(M + "RootFolder");
+                        var page = root?.Element(T + "Items")?.Elements().Select(e => Hit(e, box.Address, left[i])).Where(h => !seen.Contains(h.Id)).ToList() ?? [];
+                        if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.ChecksPhrases || pass.HasWords && page.Any(h => h.HasAttachments)))
+                            page = await Refine(ews, box.Address, page, pass, names, notes, w => InFiles(left[i], w), ct);
+                        foreach (var h in page) seen.Add(h.Id);
+                        if (page.Count > 0) add(page);
+                        ct.ThrowIfCancellationRequested();
+                        if ((string?)root?.Attribute("IncludesLastItemInRange") == "false") next.Add(left[i]);
+                    }
+                    left = next;
+                }
+        }
+        }
+
+        async Task Extra(string root, string store)
+        {
+            try { folders.AddRange(await Folders(ews, box.Address, root, store, ct)); }
+            // архив включён не у всех — это не ошибка
+            catch (EwsException ex) when (store == StoreArchive && ex.Code is "ErrorFolderNotFound" or "ErrorNonExistentMailbox" or "ErrorArchiveMailboxNotEnabled" or "ErrorItemNotFound") { }
+            catch (EwsException ex) when (root == "archiverecoverableitemsroot" && ex.Code is "ErrorFolderNotFound" or "ErrorNonExistentMailbox" or "ErrorArchiveMailboxNotEnabled" or "ErrorItemNotFound") { }
+            catch (EwsException ex) { notes.Add($"{store}: {ex.Message}"); }
+        }
+    }
+
+    private static XElement Field(string uri) => new(T + "FieldURI", new XAttribute("FieldURI", uri));
+    private static XElement Prop(string tag) => new(T + "ExtendedFieldURI", new XAttribute("PropertyTag", tag), new XAttribute("PropertyType", "String"));
+    private static XElement Distinguished(string id) => new(T + "DistinguishedFolderId", new XAttribute("Id", id));
+
+    private static XElement Shape => new(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
+        new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:DateTimeReceived", "item:Size", "item:HasAttachments", "item:DisplayTo", "message:From", "message:InternetMessageId" }.Select(Field), Prop("0x5D02")));
+
+    /// <summary>Папки с письмами вместе с корнем. Календарь, контакты, задачи и пустые папки пропускаются.</summary>
+    private static async Task<List<Folder>> Folders(EwsClient ews, string mailbox, string root, string store, CancellationToken ct)
+    {
+        var list = new List<Folder> { new(Distinguished(root), "/", store) };
+        for (var offset = 0; ;)
+        {
+            var r = await ews.Call(new XElement(M + "FindFolder", new XAttribute("Traversal", "Deep"),
+                new XElement(M + "FolderShape", new XElement(T + "BaseShape", "IdOnly"),
+                    new XElement(T + "AdditionalProperties", Field("folder:DisplayName"), Field("folder:TotalCount"), Field("folder:FolderClass"), Prop("0x66B5"))),
+                new XElement(M + "IndexedPageFolderView", new XAttribute("MaxEntriesReturned", 500), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
+                new XElement(M + "ParentFolderIds", Distinguished(root))), mailbox, ct);
+            var rf = r.Descendants(M + "RootFolder").FirstOrDefault();
+            var page = rf?.Element(T + "Folders")?.Elements().ToList() ?? [];
+            foreach (var f in page)
+            {
+                var cls = (string?)f.Element(T + "FolderClass") ?? "";
+                if (cls.Length > 0 && !cls.StartsWith("IPF.Note", StringComparison.OrdinalIgnoreCase) || (string?)f.Element(T + "TotalCount") == "0") continue;
+                var path = (f.Descendants(T + "Value").FirstOrDefault()?.Value ?? "").Replace('\\', '/').Trim('/');
+                list.Add(new Folder(new XElement(f.Element(T + "FolderId")!), path.Length > 0 ? path : (string?)f.Element(T + "DisplayName") ?? "", store));
+            }
+            offset += page.Count;
+            if (page.Count == 0 || (string?)rf?.Attribute("IncludesLastItemInRange") != "false") return list;
+        }
+    }
+
+    // ---------- условия ----------
+
+    private static readonly string[] SenderProps = ["0x5D02", "0x5D01", "0x0042", "0x0C1A", "0x0065", "0x0C1F"];
+
+    /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами.</summary>
+    internal static XElement? Restriction(MailQuery q)
+    {
+        var all = new List<XElement>();
+        XElement Cmp(string op, string field, string value) => new(T + op, Field(field), new XElement(T + "FieldURIOrConstant", new XElement(T + "Constant", new XAttribute("Value", value))));
+        XElement Has(XElement field, string v) => new(T + "Contains", new XAttribute("ContainmentMode", "Substring"), new XAttribute("ContainmentComparison", "IgnoreCase"),
+            field, new XElement(T + "Constant", new XAttribute("Value", v)));
+        XElement Any(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "Or", l);
+        XElement Every(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "And", l);
+        static string Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+
+        if (q.From is { } f) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:DateTimeReceived", Utc(f.Date)));
+        if (q.To is { } t) all.Add(Cmp("IsLessThan", "item:DateTimeReceived", Utc(t.Date.AddDays(1))));
+        if (q.MinSizeKb > 0) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:Size", (q.MinSizeKb * 1024L).ToString(CultureInfo.InvariantCulture)));
+        if (q.HasAttachments || MailQuery.Split(q.Attachment).Length > 0) all.Add(Cmp("IsEqualTo", "item:HasAttachments", "true"));
+        // везде: 0x0E04 / 0x0E03 — «Кому» и «Копия», как их видно в письме
+        if (q.Terms(q.Anywhere) is { Length: > 0 } words)
+            all.Add(Any(words.Select(set => Every(set.Select(s => Any(SenderProps.Concat(["0x0E04", "0x0E03"]).Select(p => Has(Prop(p), s)).Append(Has(Field("item:Subject"), s)).Append(Has(Field("item:Body"), s))))))));
+        // отправитель: адрес и имя, «от имени» и фактический (0x5D02/0x5D01 — SMTP, 0x0042/0x0C1A — имена, 0x0065/0x0C1F — адрес внешних)
+        if (MailQuery.Split(q.Sender) is { Length: > 0 } senders)
+            all.Add(Any(senders.SelectMany(s => SenderProps.Select(p => Has(Prop(p), s)))));
+        if (MailQuery.Split(q.Subject) is { Length: > 0 } subjects) all.Add(Any(subjects.Select(s => Has(Field("item:Subject"), s))));
+        if (MailQuery.Split(q.MessageId) is { Length: > 0 } ids) all.Add(Any(ids.Select(s => Cmp("IsEqualTo", "message:InternetMessageId", "<" + s.Trim('<', '>') + ">"))));
+        // текст — последним: остальные условия дешевле и сужают выборку
+        if (q.Terms(q.Text) is { Length: > 0 } texts) all.Add(Any(texts.Select(set => Every(set.Select(s => Has(Field("item:Body"), s))))));
+        return all.Count == 0 ? null : new XElement(M + "Restriction", all.Count == 1 ? all[0] : new XElement(T + "And", all));
+    }
+
+    private static MailHit Hit(XElement e, string mailbox, Folder folder)
+    {
+        var from = e.Element(T + "From")?.Element(T + "Mailbox");
+        // у своих отправителей Exchange отдаёт внутренний адрес /O=…/CN=… — берём SMTP из свойства письма
+        var address = (string?)from?.Element(T + "EmailAddress") ?? "";
+        if (!address.Contains('@')) address = e.Element(T + "ExtendedProperty")?.Element(T + "Value")?.Value ?? "";
+        return new MailHit
+        {
+            Mailbox = mailbox, Store = folder.Store, Folder = folder.Path,
+            Id = (string?)e.Element(T + "ItemId")?.Attribute("Id") ?? "",
+            Subject = (string?)e.Element(T + "Subject") ?? "",
+            SenderName = (string?)from?.Element(T + "Name") ?? "", SenderAddress = address,
+            To = (string?)e.Element(T + "DisplayTo") ?? "",
+            Received = DateTime.TryParse((string?)e.Element(T + "DateTimeReceived"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var d) ? d.ToLocalTime() : default,
+            Size = long.TryParse((string?)e.Element(T + "Size"), out var s) ? s : 0,
+            HasAttachments = (string?)e.Element(T + "HasAttachments") == "true",
+            MessageId = (string?)e.Element(T + "InternetMessageId") ?? ""
+        };
+    }
+
+    /// <summary>Отбор по адресам получателей и именам вложений: читаем их у кандидатов, прошедших остальные условия.</summary>
+    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, string[][] alsoNames, List<string> notes, Func<string, Task<HashSet<string>>> inFiles, CancellationToken ct)
+    {
+        var rcpt = MailQuery.Split(q.Recipient);
+        var att = MailQuery.Split(q.Attachment);
+        var result = new List<MailHit>();
+        var bodies = q.HasWords; // текст нужен, чтобы сверить фразу и понять, в письме слово или в файле
+        string[] wanted = ["message:ToRecipients", "message:CcRecipients", "message:BccRecipients", "item:Attachments", .. bodies ? new[] { "message:Sender", "item:Body" } : []];
+        foreach (var chunk in page.Chunk(bodies ? ItemsWithBody : ItemsPerGet))
+        {
+            var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
+                    bodies ? new XElement(T + "BodyType", "Text") : null, new XElement(T + "AdditionalProperties", wanted.Select(Field))),
+                new XElement(M + "ItemIds", chunk.Select(h => new XElement(T + "ItemId", new XAttribute("Id", h.Id))))), mailbox, ct);
+            var answers = r.Element(M + "ResponseMessages")?.Elements().ToList() ?? [];
+            for (var i = 0; i < chunk.Length; i++)
+            {
+                var item = i < answers.Count ? answers[i].Element(M + "Items")?.Elements().FirstOrDefault() : null;
+                if (item is null) { notes.Add($"письмо «{chunk[i].SubjectText}» от {chunk[i].ReceivedText} не прочитано — условия не сверены, в результат не попало"); continue; }
+                var people = People(item, "ToRecipients").Concat(People(item, "CcRecipients")).Concat(People(item, "BccRecipients")).ToList();
+                var names = AttachmentNames(item);
+                if (rcpt.Length > 0 && !rcpt.Any(w => people.Any(p => p.Contains(w, StringComparison.OrdinalIgnoreCase)))) continue;
+                if (att.Length > 0 && !att.Any(w => names.Any(n => MailQuery.NameMatches(n, w)))) continue;
+                var inFile = false;
+                if (bodies)
+                {
+                    var body = (string?)item.Element(T + "Body") ?? "";
+                    var around = string.Join("\n", people.Concat(names).Append(chunk[i].Subject).Append(chunk[i].SenderText).Concat(People(item, "Sender")));
+                    var fits = true;
+                    foreach (var (words, fields) in new[] { (q.Text, ""), (q.Anywhere, around) })
+                    {
+                        if (q.Visible(words, fields, body)) continue;
+                        inFile |= chunk[i].HasAttachments;
+                        // отдельным словам Exchange верим, порядок слов фразы подтверждает индекс вложений
+                        if (q.IsPhrase(words) && !(chunk[i].HasAttachments && (await inFiles(words)).Contains(chunk[i].Id))) { fits = false; break; }
+                    }
+                    if (!fits) continue;
+                }
+                if (alsoNames.Length > 0 && !alsoNames.Any(set => set.All(w => names.Any(n => MailQuery.NameMatches(n, w))))) continue;
+                result.Add(chunk[i] with { InFile = inFile, Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
+            }
+        }
+        return result;
+    }
+
+    private static IEnumerable<string> People(XElement item, string field) => item.Element(T + field)?.Elements(T + "Mailbox")
+        .Select(m => new MailBox((string?)m.Element(T + "EmailAddress") ?? "", (string?)m.Element(T + "Name") ?? "").Display) ?? [];
+
+    private static List<string> AttachmentNames(XElement item) => item.Element(T + "Attachments")?.Elements()
+        .Select(a => (string?)a.Element(T + "Name") ?? "").Where(n => n.Length > 0).ToList() ?? [];
+
+    // ---------- просмотр и проверка связи ----------
+
+    /// <summary>Текст письма и вложения. Письмо не помечается прочитанным.</summary>
+    public static async Task<MailContent> Open(MailServer server, MailHit hit, CancellationToken ct)
+    {
+        using var ews = new EwsClient(server);
+        var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"), new XElement(T + "BodyType", "Text"),
+                new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:Body", "item:Attachments", "message:From", "message:ToRecipients", "message:CcRecipients" }.Select(Field))),
+            new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", hit.Id)))), hit.Mailbox, ct);
+        var item = r.Descendants(M + "Items").Elements().FirstOrDefault() ?? throw new EwsException("ErrorItemNotFound", "письма уже нет");
+        return new MailContent(hit.SenderText, string.Join("; ", People(item, "ToRecipients")), string.Join("; ", People(item, "CcRecipients")),
+            (string?)item.Element(T + "Subject") ?? "", ((string?)item.Element(T + "Body") ?? "").Trim(), AttachmentNames(item));
+    }
+
+    /// <summary>Проверка связи: вход и права на указанный ящик.</summary>
+    public static async Task<string> Probe(MailServer server, string mailbox, CancellationToken ct)
+    {
+        try
+        {
+            using var ews = new EwsClient(server);
+            var r = await ews.Call(new XElement(M + "GetFolder", new XElement(M + "FolderShape", new XElement(T + "BaseShape", "Default")),
+                new XElement(M + "FolderIds", Distinguished("inbox"))), mailbox, ct);
+            return $"Exchange — OK, ящик {mailbox} доступен (во входящих писем: {r.Descendants(T + "TotalCount").FirstOrDefault()?.Value ?? "?"})";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { return "Exchange — " + Why(ex); }
+    }
+}

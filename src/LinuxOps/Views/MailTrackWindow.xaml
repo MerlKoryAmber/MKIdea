@@ -1,0 +1,58 @@
+<Window x:Class="LinuxOps.Views.MailTrackWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Кому пришло — журнал доставки Exchange" Width="1000" Height="600" MinWidth="820" MinHeight="420"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" AutomationProperties.AutomationId="MailTrackWindow">
+  <Window.Resources>
+    <Style x:Key="Lbl" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="12"/><Setter Property="Margin" Value="0,0,0,3"/><Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
+    </Style>
+    <Style x:Key="Fld" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="Height" Value="28"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="16,12">
+    <Grid DockPanel.Dock="Top">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/>
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+      <StackPanel Margin="0,0,0,8"><TextBlock Text="Отправитель (адрес целиком)" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="SenderBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackSender" AutomationProperties.Name="Отправитель"/></StackPanel>
+      <StackPanel Grid.Column="2" Margin="0,0,0,8"><TextBlock Text="Получатель (адрес целиком)" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="RecipientBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackRecipient" AutomationProperties.Name="Получатель"/></StackPanel>
+      <StackPanel Grid.Column="4" Margin="0,0,0,8"><TextBlock Text="Тема (часть)" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="SubjectBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackSubject" AutomationProperties.Name="Тема"/></StackPanel>
+      <StackPanel Grid.Row="1" Grid.ColumnSpan="3"><TextBlock Text="Message-ID" Style="{StaticResource Lbl}"/>
+        <TextBox x:Name="IdBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackId" AutomationProperties.Name="Message-ID"/></StackPanel>
+      <Grid Grid.Row="1" Grid.Column="4">
+        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <StackPanel><TextBlock Text="С даты" Style="{StaticResource Lbl}"/>
+          <TextBox x:Name="FromBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackFrom" AutomationProperties.Name="С даты" ToolTip="дд.мм.гггг"/></StackPanel>
+        <StackPanel Grid.Column="2"><TextBlock Text="По дату" Style="{StaticResource Lbl}"/>
+          <TextBox x:Name="ToBox" Style="{StaticResource Fld}" AutomationProperties.AutomationId="TrackTo" AutomationProperties.Name="По дату" ToolTip="дд.мм.гггг включительно"/></StackPanel>
+      </Grid>
+    </Grid>
+    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,10,0,6">
+      <Button x:Name="FindBtn" Content="Найти" Style="{StaticResource BtnPrimary}" Height="28" MinWidth="90" Margin="0,0,6,0" Click="Find_Click" IsDefault="True" AutomationProperties.AutomationId="TrackFind"/>
+      <Button x:Name="StopBtn" Content="Стоп" Style="{StaticResource Btn}" Height="28" MinWidth="64" Margin="0,0,6,0" Click="Stop_Click" IsEnabled="False" AutomationProperties.AutomationId="TrackStop"/>
+      <Button x:Name="SaveBtn" Content="Сохранить CSV…" Style="{StaticResource Btn}" Height="28" MinWidth="120" Click="Save_Click" IsEnabled="False" AutomationProperties.AutomationId="TrackSave"/>
+    </StackPanel>
+    <TextBlock x:Name="SummaryText" DockPanel.Dock="Top" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" Margin="0,0,0,2" AutomationProperties.AutomationId="TrackSummary"/>
+    <TextBlock x:Name="NotesText" DockPanel.Dock="Top" FontSize="11.5" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" Margin="0,0,0,4" AutomationProperties.AutomationId="TrackNotes"/>
+    <TextBlock DockPanel.Dock="Bottom" FontSize="11.5" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,0"
+               Text="Журнал хранится на серверах Exchange ограниченное время (по умолчанию 30 дней) и помнит письма, которых в ящиках уже нет."/>
+    <ListView x:Name="Rows" Background="Transparent" BorderThickness="0" AutomationProperties.AutomationId="TrackRows">
+      <ListView.View>
+        <GridView>
+          <GridViewColumn Header="Время" Width="130" DisplayMemberBinding="{Binding TimeText}"/>
+          <GridViewColumn Header="Получатель" Width="190" DisplayMemberBinding="{Binding Recipient}"/>
+          <GridViewColumn Header="Итог" Width="130" DisplayMemberBinding="{Binding Result}"/>
+          <GridViewColumn Header="Отправитель" Width="180" DisplayMemberBinding="{Binding Sender}"/>
+          <GridViewColumn Header="Тема" Width="190" DisplayMemberBinding="{Binding Subject}"/>
+          <GridViewColumn Header="Подробности" Width="300" DisplayMemberBinding="{Binding Detail}"/>
+        </GridView>
+      </ListView.View>
+    </ListView>
+  </DockPanel>
+</Window>
