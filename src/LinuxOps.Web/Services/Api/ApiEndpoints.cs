@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using LinuxOps.Services.Projects;
 using LinuxOps.Web.Services.Auth;
 
 namespace LinuxOps.Web.Services.Api;
 
 /// <summary>
 /// REST API для внешних сервисов (Ф8): список действий, хосты учётки, запуск задания и его результат.
+/// С правом «API: читать отчёты проектов» — сохранённые отчёты вкладки Projects (0.7.44), проверку они не запускают.
 /// Действия — только чтение; с правом «API: ставить обновления» — ещё установка обновлений (0.7.42). Вход — `Authorization: Bearer lo_…` сервисной учётки; cookie не принимаются.
 /// Ошибки — {"error":{"code","message"}}. Описание — /api/v1/openapi.json.
 /// </summary>
@@ -125,6 +127,89 @@ public static class ApiEndpoints
                 return Error(404, "job_not_found", "Нет такого задания.");
             return Results.Json(View(j, true), ApiJob.Json);
         });
+
+        api.MapGet("/projects", (HttpContext ctx, WebStore store, AuditLog audit, ProjectChecks checks) =>
+        {
+            var (c, fail) = AuthorizeProjects(ctx, store, audit, "/projects");
+            if (c is null) return fail!;
+            var list = store.LoadProjects();
+            LogProjects(audit, c, "/projects", true, $"проектов: {list.Count}");
+            return Results.Json(list.Select(p => ProjectView(p, checks.Error(p.Key), false)), ApiJob.Json);
+        });
+
+        // ключ — параметром запроса: в нём есть «/» и «:»
+        api.MapGet("/projects/report", (HttpContext ctx, WebStore store, AuditLog audit, ProjectChecks checks) =>
+        {
+            const string method = "/projects/report";
+            var (c, fail) = AuthorizeProjects(ctx, store, audit, method);
+            if (c is null) return fail!;
+            var key = ctx.Request.Query["key"].ToString().Trim();
+            if (key.Length == 0) return Error(400, "bad_request", "Нужен ключ проекта: /projects/report?key=… (key из /projects, с URL-кодированием)");
+            if (store.LoadProject(key) is not { } p)
+            {
+                var shown = new string(key.Take(200).Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray());
+                LogProjects(audit, c, method, false, "нет проекта " + shown);
+                return Error(404, "project_not_found", "Нет такого проекта.");
+            }
+            LogProjects(audit, c, method, true, p.Key);
+            return Results.Json(ProjectView(p, checks.Error(p.Key), true), ApiJob.Json);
+        });
+    }
+
+    // ---------- проекты (0.7.44): только сохранённые отчёты ----------
+
+    /// <summary>Учётка с правом api.projects. Право — до разбора ключа: без него нельзя узнать, есть ли проект.</summary>
+    private static (Caller? Caller, IResult? Fail) AuthorizeProjects(HttpContext ctx, WebStore store, AuditLog audit, string method)
+    {
+        var (c, fail) = Authenticate(ctx, store, audit);
+        if (c is null) return (null, fail);
+        if (c.User.Can(Perm.ApiProjects)) return (c, null);
+        LogProjects(audit, c, method, false, $"нужно {Perm.ApiProjects} на «всё»");
+        return (null, Error(403, "forbidden", "Нет права «API: читать отчёты проектов» (назначение на «всё»)."));
+    }
+
+    /// <summary>Аудит чтений и отказов — не чаще раза в минуту на учётку и метод; отказ не прячется за недавним чтением.</summary>
+    private static void LogProjects(AuditLog audit, Caller c, string method, bool ok, string detail)
+    {
+        if (ShouldLogDeny($"projects:{(ok ? "read" : "deny")}:{method}:{c.Client.Name}"))
+            audit.Write(c.Who, ok ? "API: отчёты проектов" : "API: отказ", $"GET {method}" + (detail.Length > 0 ? " — " + detail : ""));
+    }
+
+    /// <summary>
+    /// Проект для ответа. Свои объекты, а не модели: счётчики там не сериализуются, а развёртывания наружу не отдаются.
+    /// full — ещё файлы, проблемы и пакеты; поля отчёта у непроверенного — null, то есть не выводятся.
+    /// </summary>
+    internal static object ProjectView(StoredProject p, string lastError, bool full)
+    {
+        var r = p.Report;
+        return new
+        {
+            key = p.Key,
+            source = RepoSources.IsGitLab(p.Config.Source) ? RepoSources.GitLab : RepoSources.GitHub,
+            server = p.Config.Server,
+            repo = p.Config.Repo,
+            has_report = r is not null,
+            last_error = lastError,
+            branch = r?.Branch, commit = r?.Commit,
+            // в отчёте — местное время сервера
+            checked_at = r?.CheckedAt.ToUniversalTime(), stale_since = r?.StaleSince?.ToUniversalTime(),
+            summary = r?.Summary,
+            vuln_packages = r?.VulnPackages, serious_packages = r?.SeriousPackages, outdated_packages = r?.OutdatedPackages, bad_images = r?.BadImages,
+            problems_count = r?.Problems.Count,
+            files = full ? r?.Files : null,
+            problems = full ? r?.Problems : null,
+            items = !full ? null : r?.Items.Select(i => new
+            {
+                eco = i.Eco, name = i.Name, version = i.Version, spec = i.Spec, range = i.Range, direct = i.Direct, dev = i.Dev,
+                where = i.Where, from_host = i.FromHost,
+                latest = i.Latest, latest_same = i.LatestSame, next_platform = i.NextPlatform,
+                fix_to = i.FixTo, severity = i.Severity, state_text = i.StateText, note = i.Note,
+                vulns = i.Vulns.Select(v => new
+                {
+                    id = v.Id, cve = v.Cve, also = v.Also, severity = v.Severity, score = v.Score, kev = v.Kev, serious = v.Serious, @fixed = v.Fixed, summary = v.Summary
+                })
+            })
+        };
     }
 
     /// <summary>Задание для ответа: со списком результатов или без них.</summary>

@@ -340,7 +340,7 @@ else
                 <div class="section-title" style="margin-top:8px">Права @(_edit.Builtin ? "(встроенная роль не меняется — скопируйте её)" : "")</div>
                 @foreach (var (id, text) in Perm.All.Where(p => _edit.Builtin || !Perm.AdminOnly.Contains(p.Id)))
                 {
-                    <label class="check"><input type="checkbox" checked="@_edit.Perms.Contains(id)" disabled="@_edit.Builtin" @onchange="e => Toggle(_edit.Perms, id, e)" /> @text @(Perm.AdminOnlyGrant.Contains(id) ? " — выдаёт только админ" : "")</label>
+                    <label class="check" title="@Perm.Note(id)"><input type="checkbox" checked="@_edit.Perms.Contains(id)" disabled="@_edit.Builtin" @onchange="e => Toggle(_edit.Perms, id, e)" /> @text @(Perm.AdminOnlyGrant.Contains(id) ? " — выдаёт только админ" : "")</label>
                 }
                 @if (!_edit.Builtin)
                 {

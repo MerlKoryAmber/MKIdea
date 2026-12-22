@@ -12,6 +12,7 @@ public static class Perm
     public const string RunCheck = "run.check";       // опрос и Dry-run (только чтение на хостах)
     public const string RunApply = "run.apply";       // «Применить», «Обновить отмеченное», «Добавить пользователя»
     public const string ApiUpdate = "api.update";     // API: учётка сервиса ставит обновления (людям ничего не даёт — у них RunApply)
+    public const string ApiProjects = "api.projects"; // API: учётка сервиса читает отчёты проектов (людям ничего не даёт — у них Projects)
     public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
     public const string History = "history.view";     // вкладка History: запуски по своим хостам
     public const string Reports = "reports.view";     // вкладка Reports: сводки по своим хостам
@@ -41,6 +42,7 @@ public static class Perm
         (RunCheck, "Опрос и Dry-run (только чтение на хостах)"),
         (RunApply, "Применять: изменения на хостах, обновления, пользователи"),
         (ApiUpdate, "API: ставить обновления — все или выбранные пакеты (только для сервисов API)"),
+        (ApiProjects, "API: читать отчёты проектов (только для сервисов API)"),
         (Actions, "Вкладка Actions: каталог, план, запуск"),
         (History, "Вкладка History: запуски по своим хостам"),
         (Reports, "Вкладка Reports: сводки по своим хостам"),
@@ -64,7 +66,7 @@ public static class Perm
     };
 
     /// <summary>Действуют только из назначения на «всё»: у них нет объекта.</summary>
-    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Projects };
+    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Projects, ApiProjects };
 
     /// <summary>В своих ролях не выдаются.</summary>
     /// Inventory полный и vCenter — только админы (владелец, 22.11.2026).
@@ -76,9 +78,14 @@ public static class Perm
     /// </summary>
     public static readonly HashSet<string> AdminOnlyGrant = new() { InvHosts, InvFolders };
 
+    /// <summary>Пояснение к праву — подсказкой в редакторе роли; пусто — хватает названия.</summary>
+    public static string Note(string id) => id == ApiProjects
+        ? "Действует только из назначения на «всё». Открывает отчёты всех проектов GitHub и GitLab; в них могут быть имена хостов и контейнеров, где проект развёрнут."
+        : "";
+
     public static string Short(string id) => id switch
     {
-        HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить", ApiUpdate => "API: обновления",
+        HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить", ApiUpdate => "API: обновления", ApiProjects => "API: проекты",
         Actions => "Actions", History => "History", Reports => "Reports", Projects => "Projects", HostsEdit => "Inventory",
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
@@ -148,7 +155,7 @@ public sealed class Assignment
 
 /// <summary>
 /// Сервисная учётка API (Ф8): внешний сервис по токену запускает встроенные действия «только чтение»,
-/// а с правом ApiUpdate — и установку обновлений, и забирает их результат. Токен хранится только хэшем (SHA-256), показывается один раз при выпуске.
+/// а с правом ApiUpdate — и установку обновлений, с ApiProjects — читает отчёты проектов, и забирает их результат. Токен хранится только хэшем (SHA-256), показывается один раз при выпуске.
 /// </summary>
 public sealed class ApiClient
 {

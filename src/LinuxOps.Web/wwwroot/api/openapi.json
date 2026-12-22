@@ -3,7 +3,7 @@
   "info": {
     "title": "LinuxOps Web API",
     "version": "1",
-    "description": "Внешний сервис запускает встроенные действия, которые получают информацию с хостов Linux, и забирает результат. С правом «API: ставить обновления» — ещё и установку обновлений: всех (install-updates) или названных пакетов (update-selected); без apply=true это предпросмотр. Прочие действия, которые что-то меняют, через API недоступны. Вход — токен сервисной учётки (⚙ → «Сервисы API»); права — назначениями, как у людей: «Видеть хосты», «Опрос и Dry-run» и, для обновлений, «API: ставить обновления» на хост или папку. Хосты на время задания блокируются; запуск и итог — в History и аудите от имени api:<учётка>. Ключ хоста должен быть уже подтверждён в панели. Задания хранятся 7 дней."
+    "description": "Внешний сервис запускает встроенные действия, которые получают информацию с хостов Linux, и забирает результат. С правом «API: ставить обновления» — ещё и установку обновлений: всех (install-updates) или названных пакетов (update-selected); без apply=true это предпросмотр. Прочие действия, которые что-то меняют, через API недоступны. С правом «API: читать отчёты проектов» (назначение на «всё») сервис забирает готовые отчёты вкладки Projects. Вход — токен сервисной учётки (⚙ → «Сервисы API»); права — назначениями, как у людей: «Видеть хосты», «Опрос и Dry-run» и, для обновлений, «API: ставить обновления» на хост или папку. Хосты на время задания блокируются; запуск и итог — в History и аудите от имени api:<учётка>. Ключ хоста должен быть уже подтверждён в панели. Задания хранятся 7 дней."
   },
   "servers": [{ "url": "/api/v1" }],
   "security": [{ "token": [] }],
@@ -78,10 +78,69 @@
           "started": { "type": "string", "format": "date-time" }, "finished": { "type": "string", "format": "date-time" },
           "results": { "type": "array", "items": { "$ref": "#/components/schemas/HostResult" } }
         }
-      }
+      },
+      "Project": {
+        "type": "object",
+        "properties": {
+          "key": {"type": "string", "description": "ключ для /projects/report", "example": "gitlab:git.example.ru/group/app"},
+          "source": {"type": "string", "enum": ["github", "gitlab"]},
+          "server": {"type": "string", "description": "адрес GitLab; у GitHub пусто", "example": "https://git.example.ru"},
+          "repo": {"type": "string", "example": "group/app"},
+          "has_report": {"type": "boolean", "description": "false — ещё не проверялся: полей отчёта, начиная с branch, в ответе нет"},
+          "last_error": {"type": "string", "description": "почему не удалась последняя проверка (показан прежний отчёт); пусто — удалась. После перезапуска службы пусто"},
+          "branch": {"type": "string"},
+          "commit": {"type": "string"},
+          "checked_at": {"type": "string", "description": "UTC", "format": "date-time"},
+          "stale_since": {"type": "string", "description": "UTC; часть ответов баз взята из кэша с этого времени. Нет поля — все ответы свежие", "format": "date-time"},
+          "summary": {"type": "string", "example": "Пакетов: 22, образов: 1 · уязвимы: 1 (серьёзно: 1) · устарели: 2"},
+          "vuln_packages": {"type": "integer", "description": "пакетов с уязвимостями"},
+          "serious_packages": {"type": "integer", "description": "из них с серьёзными"},
+          "outdated_packages": {"type": "integer", "description": "есть версия новее"},
+          "bad_images": {"type": "integer", "description": "базовых образов Docker без поддержки"},
+          "problems_count": {"type": "integer", "description": "сколько строк в problems отчёта"}
+        }
+      },
+      "ProjectVuln": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "description": "номер OSV / GHSA"},
+          "cve": {"type": "string"},
+          "also": {"type": "string", "description": "связанная уязвимость"},
+          "severity": {"type": "string", "description": "CRITICAL | HIGH | MODERATE | MEDIUM | LOW или пусто"},
+          "score": {"type": "number", "description": "CVSS; 0 — нет оценки"},
+          "kev": {"type": "boolean", "description": "есть в CISA KEV — атакуют на практике"},
+          "serious": {"type": "boolean", "description": "KEV, CRITICAL или HIGH; без уровня — CVSS от 7"},
+          "fixed": {"type": "string", "description": "исправлено в версии; пусто — исправления нет"},
+          "summary": {"type": "string"}
+        }
+      },
+      "ProjectItem": {
+        "type": "object",
+        "properties": {
+          "eco": {"type": "string", "enum": ["NuGet", "PyPI", "npm", "Docker"]},
+          "name": {"type": "string"},
+          "version": {"type": "string", "description": "проверенная версия: точная или нижняя граница диапазона"},
+          "spec": {"type": "string", "description": "как записано в файле; пусто — версия точная", "example": ">=49.0.0"},
+          "range": {"type": "boolean", "description": "версия задана диапазоном"},
+          "direct": {"type": "boolean", "description": "false — вложенная зависимость"},
+          "dev": {"type": "boolean"},
+          "where": {"type": "string", "description": "файл репозитория или «хост · контейнер»"},
+          "from_host": {"type": "boolean", "description": "найден на хосте, а не в репозитории"},
+          "latest": {"type": "string"},
+          "latest_same": {"type": "string", "description": "новейший выпуск в той же ветке"},
+          "next_platform": {"type": "boolean", "description": "latest — уже для следующей версии .NET, пакет не считается устаревшим"},
+          "fix_to": {"type": "string", "description": "версия, закрывающая все известные уязвимости"},
+          "severity": {"type": "string", "enum": ["bad", "warn", "ok", "none"]},
+          "state_text": {"type": "string"},
+          "note": {"type": "string"},
+          "vulns": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectVuln"}}
+        }
+      },
+      "ProjectReport": {"allOf": [{"$ref": "#/components/schemas/Project"}, {"type": "object", "description": "без отчёта (has_report=false) этих полей нет", "properties": {"files": {"type": "array", "items": {"type": "string"}, "description": "разобранные файлы зависимостей"}, "problems": {"type": "array", "items": {"type": "string"}, "description": "что не удалось; могут быть имена хостов и контейнеров"}, "items": {"type": "array", "items": {"$ref": "#/components/schemas/ProjectItem"}, "description": "все пакеты и образы"}}}]}
     },
     "responses": {
       "Unauthorized": { "description": "нет токена, неверный или учётка выключена", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+      "NoProjects": { "description": "forbidden — нет права «API: читать отчёты проектов» на «всё»; no_access — у учётки нет назначений", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
       "NoAccess": { "description": "у учётки нет назначений", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
     }
   },
@@ -139,6 +198,31 @@
           "200": { "description": "задание; status=running — опросить позже", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Job" } } } },
           "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/NoAccess" },
           "404": { "description": "job_not_found (и чужое задание)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
+        }
+      }
+    },
+    "/projects": {
+      "get": {
+        "summary": "Проекты GitHub и GitLab и итоги их последней проверки (без пакетов)",
+        "description": "Нужно право «API: читать отчёты проектов» назначением на «всё»; прав на хосты не нужно. Только читает сохранённое: проверку не запускает.",
+        "responses": {
+          "200": { "description": "список", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Project" } } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/NoProjects" }
+        }
+      }
+    },
+    "/projects/report": {
+      "get": {
+        "summary": "Отчёт проекта: файлы, проблемы и все пакеты с уязвимостями",
+        "description": "Право — как у /projects. В where и problems могут быть имена хостов и контейнеров, если у проекта заданы развёртывания.",
+        "parameters": [{ "name": "key", "in": "query", "required": true, "schema": { "type": "string" }, "description": "key из /projects с URL-кодированием; регистр не важен", "example": "gitlab:git.example.ru/group/app" }],
+        "responses": {
+          "200": { "description": "отчёт; проект ещё не проверялся — has_report=false", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ProjectReport" } } } },
+          "400": { "description": "bad_request — нет key", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/NoProjects" },
+          "404": { "description": "project_not_found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }
         }
       }
     },

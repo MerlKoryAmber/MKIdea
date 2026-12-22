@@ -8,6 +8,7 @@ using Xunit;
 namespace LinuxOps.Web.Tests;
 
 /// <summary>Вкладка Projects веба (0.7.43): право, общие токены, хранение, очередь проверок, доступ к хостам.</summary>
+[Collection("projects")]
 public class ProjectsWebTests
 {
     private readonly WebStore _store;
