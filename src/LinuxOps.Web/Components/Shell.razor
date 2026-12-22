@@ -32,7 +32,7 @@
             <span class="user-chip" title="@S.User.RolesText"><b>@S.User.Display</b> · @S.User.RolesText</span>
         }
         <button class="btn-header" title="Выйти" @onclick="Logout">&#x23FB;</button>
-        <button class="btn-header @(S.Tab == "settings" ? "on" : "")" title="@(S.Can(Perm.Settings) ? "Настройки: тема, вход, роли" : "Настройки: тема")" @onclick='() => Go("settings")'>&#9881;</button>
+        <button class="btn-header @(S.Tab == "settings" ? "on" : "")" title="@(S.Can(Perm.Settings) ? "Настройки: тема, вход, роли" : "Настройки: тема и инструкция")" @onclick='() => Go("settings")'>&#9881;</button>
         <span class="ver">v@(Version) · web</span>
     </header>
 

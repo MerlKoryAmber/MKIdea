@@ -558,3 +558,8 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 @media (max-width: 900px) {
     .page.mail { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 38%) minmax(0, 1fr); padding: 12px; }
 }
+
+/* ⚙ → «Инструкция» (0.7.49) */
+.settings-main:has(iframe.guide) { display: flex; flex-direction: column; overflow: hidden; }
+.settings-main > .settings-body:has(iframe.guide) { max-width: none; width: 100%; box-sizing: border-box; flex: 1; min-height: 0; }
+iframe.guide { visibility: hidden; width: 100%; flex: 1; min-height: 0; border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; }

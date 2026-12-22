@@ -7,18 +7,12 @@
 @inject RecordingsKeeper Keeper
 
 @* Открывается шестерёнкой в шапке. Слева — разделы, справа — выбранный; у каждого раздела своя кнопка «Сохранить».
-   Без права «Настройки» — только «Внешний вид» (тема в этом браузере). Раздел помнится до закрытия вкладки (sessionStorage). *@
-@if (!S.Can(Perm.Settings))
-{
-    <div class="page single"><section class="surface"><div class="settings-body">@ThemeBlock</div></section></div>
-}
-else
-{
+   Без права «Настройки» — только «Внешний вид» (тема в этом браузере) и «Инструкция». Раздел помнится до закрытия вкладки (sessionStorage). *@
 <div class="page settings-nav-page">
     <nav class="surface settings-nav" aria-label="Разделы настроек">
         @foreach (var sec in Sections)
         {
-            <button class="settings-nav-item @(sec.Id == _sec ? "active" : "")" @onclick="() => Go(sec.Id)" aria-current="@(sec.Id == _sec ? "page" : null)">
+            <button class="settings-nav-item @(sec.Id == Current.Id ? "active" : "")" @onclick="() => Go(sec.Id)" aria-current="@(sec.Id == Current.Id ? "page" : null)">
                 <span class="settings-nav-icon">@sec.Icon</span>@sec.Title
             </button>
         }
@@ -26,11 +20,11 @@ else
     <section class="surface settings-main">
         <div class="surface-header"><div class="section-title">@Current.Title</div><div class="muted small">@Current.Hint</div></div>
         <div class="settings-body">
-        @switch (_sec)
+        @switch (Current.Id)
         {
             case "look":
                 @ThemeBlock
-                @LogoBlock
+                @if (S.Can(Perm.Settings)) { @LogoBlock }
                 break;
 
             case "login":
@@ -270,11 +264,14 @@ else
                     @if (_stMsg.Length > 0) { <div class="small" style="margin-top:6px">@_stMsg</div> }
                 </div>
                 break;
+
+            case "guide":
+                <GuidePanel S="S" />
+                break;
         }
         </div>
     </section>
 </div>
-}
 
 @code {
     private sealed record Section(string Id, string Icon, string Title, string Hint);
@@ -296,13 +293,14 @@ else
         new("net", "🌐", "Выход в интернет", "Прокси сервера для сверки CVE и туннеля «через сервер»"),
         new("cert", "📜", "Сертификат", "HTTPS веб-интерфейса: текущий и установка PFX или PEM"),
         new("browser", "🕸", "Браузер", "Белый список адресов и буфер обмена для вкладки Browser"),
-        new("rec", "🎞", "Сеансы и записи", "Предел сеансов на человека; записи: срок, объём, нажатия клавиш, где хранить")
+        new("rec", "🎞", "Сеансы и записи", "Предел сеансов на человека; записи: срок, объём, нажатия клавиш, где хранить"),
+        new("guide", "📖", "Инструкция", "Как пользоваться сервисом")
     };
 
     private const string SecKey = "lo.settings.section";
     private string _sec = "look";
 
-    private IEnumerable<Section> Sections => AllSections.Where(s => s.Id switch { "ps" => S.Can(Perm.Vcenter), "mail" => S.IsAdmin, _ => true });
+    private IEnumerable<Section> Sections => AllSections.Where(s => (s.Id is "look" or "guide" || S.Can(Perm.Settings)) && s.Id switch { "ps" => S.Can(Perm.Vcenter), "mail" => S.IsAdmin, _ => true });
     private Section Current => Sections.FirstOrDefault(s => s.Id == _sec) ?? AllSections[0];
 
     private async Task Go(string id)

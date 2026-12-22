@@ -23,6 +23,13 @@
             setTheme: function (t) {
                 document.documentElement.dataset.theme = t;
                 try { localStorage.setItem('lo-theme', t); } catch (e) { }
+                document.querySelectorAll('iframe.guide').forEach(lo.guide);
+            },
+            // руководство в рамке: тема — как у страницы; до этого рамка скрыта, чтобы не мигала белым
+            guide: function (f) {
+                var t = lo.theme(), h = f.contentDocument && f.contentDocument.documentElement;
+                if (h) h.className = 'embed' + (t === 'dark' || t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches ? ' dark' : '');
+                f.style.visibility = 'visible';
             },
             copy: function (text) { return navigator.clipboard ? navigator.clipboard.writeText(text) : null; },
             // список выбора у низа экрана — докрутить, чтобы был виден целиком

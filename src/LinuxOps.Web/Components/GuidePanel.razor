@@ -1,0 +1,16 @@
+@* ⚙ → «Инструкция» (0.7.49): руководства из docs/linuxops.web/guide, отдаёт GuideFiles. Тему рамке ставит lo.guide. *@
+<div class="wrap" style="gap:6px;align-items:center">
+    @if (S.Can(Perm.Settings))
+    {
+        <button class="btn sm @(_admin ? "" : "primary")" aria-pressed="@(!_admin)" @onclick="() => _admin = false">Для пользователя</button>
+        <button class="btn sm @(_admin ? "primary" : "")" aria-pressed="@_admin" @onclick="() => _admin = true">Для администратора</button>
+    }
+    <a class="login-link" style="margin:0 0 0 6px" href="@Url" target="_blank" rel="noopener">Открыть в новой вкладке</a>
+</div>
+<iframe class="guide" @key="Url" src="@Url" title="@(_admin ? "Руководство администратора" : "Руководство пользователя")" sandbox="allow-same-origin" onload="lo.guide(this)"></iframe>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    private bool _admin;
+    private string Url => _admin && S.Can(Perm.Settings) ? "/guide/admin" : "/guide/user";
+}

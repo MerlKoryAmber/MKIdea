@@ -103,6 +103,7 @@ app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSecond
 app.MapGuac();
 LinuxOps.Web.Services.Files.FileDownloads.Map(app);
 LinuxOps.Web.Services.Files.MailFiles.Map(app);
+LinuxOps.Web.Services.Files.GuideFiles.Map(app);
 BrandLogo.Map(app);
 // Окно открыто и с ним работают — продлить сессию (иначе через IdleMinutes — выход).
 app.MapGet("/auth/ping", () => Results.NoContent()).RequireAuthorization();
