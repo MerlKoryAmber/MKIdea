@@ -29,10 +29,12 @@ public sealed class PackageUpdateReport
     /// <summary>Пакеты к обновлению: отмеченные и пакеты из той же сборки (php-common к php-fpm, openssl-libs к openssl).</summary>
     public List<string> Packages { get; } = new();
     public List<PackageChange> Changes { get; } = new();
+    /// <summary>Просили обновить, но на хосте не установлены — пропущены (не ставим новое).</summary>
+    public List<string> Missing { get; } = new();
     public bool NothingToDo { get; set; }
     public int ExitCode { get; set; }
     public string Error { get; set; } = "";
-    /// <summary>Версии после установки.</summary>
+    /// <summary>Пакеты, у которых версия действительно сменилась, и версия после установки.</summary>
     public List<(string Name, string Version)> Installed { get; } = new();
     /// <summary>Службы, которые держат старые (удалённые) файлы — им нужен перезапуск.</summary>
     public List<string> RestartServices { get; } = new();
@@ -46,19 +48,22 @@ public sealed class PackageUpdateReport
         get
         {
             if (Error.Length > 0) return Error;
-            if (NothingToDo) return "обновлять нечего — пакеты уже свежие";
+            if (NothingToDo && Packages.Count == 0 && Missing.Count > 0) return $"обновлять нечего — не установлены: {string.Join(", ", Missing)}";
+            if (NothingToDo) return "обновлять нечего — пакеты уже свежие" + RestartNote + MissingNote;
             if (Preview)
             {
                 var n = Changes.Count(c => !c.IsRemoval);
                 var s = $"поставится пакетов: {n}";
                 if (RemovalCount > 0) s += $", удалится: {RemovalCount}";
-                return s;
+                return s + MissingNote;
             }
             var t = ExitCode == 0 ? $"обновлено пакетов: {Installed.Count}" : $"ошибка установки (код {ExitCode})";
-            if (RestartServices.Count > 0) t += $" · перезапуск нужен: {string.Join(", ", RestartServices.Select(ShortUnit))}";
-            return t;
+            return t + RestartNote + MissingNote;
         }
     }
+
+    private string RestartNote => RestartServices.Count > 0 ? $" · перезапуск нужен: {string.Join(", ", RestartServices.Select(ShortUnit))}" : "";
+    private string MissingNote => Missing.Count > 0 ? $" · не установлены: {string.Join(", ", Missing)}" : "";
 
     public static string ShortUnit(string unit) => unit.EndsWith(".service", StringComparison.Ordinal) ? unit[..^8] : unit;
 
@@ -80,7 +85,7 @@ public sealed class PackageUpdateReport
         if (Installed.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine("Версии после установки:");
+            sb.AppendLine("Обновлены, версии после установки:");
             foreach (var (n, v) in Installed) sb.AppendLine($"  {n} {v}");
         }
         if (!Preview)
@@ -148,7 +153,7 @@ public static class PackageUpdate
         Distros = new List<string> { "any" },
         Parameters = new List<ActionParam>
         {
-            new() { Name = PkgsParam, Default = string.Join(" ", packages) },
+            new() { Name = PkgsParam, Label = "Имена пакетов через пробел", Default = string.Join(" ", packages) },
             new() { Name = VersionsCheck.ViaPcParam, Kind = "bool", Default = viaPc ? "да" : "нет" }
         }
     };
@@ -191,10 +196,15 @@ public static class PackageUpdate
         [ "$PM" != none ] || { printf 'ERR\tменеджер пакетов не найден\n'; return 2; }
 
         # отмеченные + пакеты той же сборки (php-fpm → php-common, php-cli…; openssl → openssl-libs)
-        ALL=""
+        ALL=""; ASKED=0
         for p in $UPD_PKGS; do
           case "$p" in ""|-*|*[!A-Za-z0-9._+:-]*) continue ;; esac
+          ASKED=1
           sib=""
+          # не установлен — не ставим: на части хостов этого ПО может не быть
+          if [ "$PM" = apt ]; then dpkg-query -W -f='${db:Status-Abbrev}\n' "$p" 2>/dev/null | grep -q '^.i' || { printf 'MISS\t%s\n' "$p"; continue; }
+          elif command -v rpm >/dev/null 2>&1; then rpm -q "$p" >/dev/null 2>&1 || { printf 'MISS\t%s\n' "$p"; continue; }
+          fi
           if [ "$PM" = apt ]; then
             s=$(dpkg-query -W -f='${source:Package}' "$p" 2>/dev/null)
             [ -n "$s" ] && sib=$(dpkg-query -W -f='${Package} ${source:Package} ${db:Status-Abbrev}\n' 2>/dev/null | awk -v s="$s" '$2==s && $3 ~ /^ii/ {print $1}')
@@ -206,6 +216,7 @@ public static class PackageUpdate
         done
         ALL=$(printf '%s\n' $ALL | sort -u | tr '\n' ' ')
         printf 'PKGS\t%s\n' "$ALL"
+        if [ "$ASKED" = 1 ] && [ -z "$(printf '%s' "$ALL" | tr -d ' ')" ]; then printf 'NOTHING\nRC\t0\n'; return 0; fi
         [ -n "$(printf '%s' "$ALL" | tr -d ' ')" ] || { printf 'ERR\tпакеты не выбраны\n'; return 2; }
 
         set --
@@ -250,17 +261,25 @@ public static class PackageUpdate
           return 0
         fi
 
+        ver() {
+          if [ "$PM" = apt ]; then dpkg-query -W -f='${Version}' "$1" 2>/dev/null
+          else rpm -q --qf '%{VERSION}-%{RELEASE}' "$1" 2>/dev/null; fi
+        }
+        OLD=$(for p in $ALL; do printf '%s=%s\n' "$p" "$(ver "$p")"; done)
         case "$PM" in
           dnf|yum) $PM -y "$@" upgrade $ALL; rc=$? ;;
           apt) DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold "$@" install --only-upgrade $ALL; rc=$? ;;
           zypper) zypper -n update $ALL; rc=$? ;;
         esac
         printf 'RC\t%s\n' "$rc"
+        # только то, что действительно сменило версию
+        n=0
         for p in $ALL; do
-          if [ "$PM" = apt ]; then v=$(dpkg-query -W -f='${Version}' "$p" 2>/dev/null)
-          else v=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$p" 2>/dev/null); fi
-          [ -n "$v" ] && printf 'NOW\t%s\t%s\n' "$p" "$v"
+          v=$(ver "$p"); [ -n "$v" ] || continue
+          printf '%s\n' "$OLD" | grep -qxF -- "$p=$v" && continue
+          n=$((n+1)); printf 'NOW\t%s\t%s\n' "$p" "$v"
         done
+        [ $n -eq 0 ] && [ "$rc" -eq 0 ] && printf 'NOTHING\n'
         stale
         return $rc
         }
@@ -304,6 +323,9 @@ public static class PackageUpdate
                     break;
                 case "P" when r is not null && p.Length >= 3 && p[2].Length > 0:
                     r.Changes.Add(new PackageChange(p[1], p[2], p.Length > 3 ? p[3] : ""));
+                    break;
+                case "MISS" when r is not null && p.Length >= 2 && p[1].Length > 0:
+                    r.Missing.Add(p[1]);
                     break;
                 case "NOTHING" when r is not null:
                     r.NothingToDo = true;

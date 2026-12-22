@@ -3,7 +3,7 @@
   "info": {
     "title": "LinuxOps Web API",
     "version": "1",
-    "description": "Только чтение: внешний сервис запускает встроенные действия, которые получают информацию с хостов Linux, и забирает результат. Действия, которые что-то меняют, через API не видны и не запускаются. Вход — токен сервисной учётки (⚙ → «Сервисы API»); права — назначениями, как у людей: «Видеть хосты» и «Опрос и Dry-run» на хост или папку. Хосты на время задания блокируются; запуск и итог — в History и аудите от имени api:<учётка>. Ключ хоста должен быть уже подтверждён в панели. Задания хранятся 7 дней."
+    "description": "Внешний сервис запускает встроенные действия, которые получают информацию с хостов Linux, и забирает результат. С правом «API: ставить обновления» — ещё и установку обновлений: всех (install-updates) или названных пакетов (update-selected); без apply=true это предпросмотр. Прочие действия, которые что-то меняют, через API недоступны. Вход — токен сервисной учётки (⚙ → «Сервисы API»); права — назначениями, как у людей: «Видеть хосты», «Опрос и Dry-run» и, для обновлений, «API: ставить обновления» на хост или папку. Хосты на время задания блокируются; запуск и итог — в History и аудите от имени api:<учётка>. Ключ хоста должен быть уже подтверждён в панели. Задания хранятся 7 дней."
   },
   "servers": [{ "url": "/api/v1" }],
   "security": [{ "token": [] }],
@@ -24,6 +24,7 @@
           "description": { "type": "string" },
           "distros": { "type": "array", "items": { "type": "string" } },
           "timeout_seconds": { "type": "integer" },
+          "changes": { "type": "boolean", "description": "true — меняет хост: без apply=true только предпросмотр" },
           "params": {
             "type": "array",
             "items": {
@@ -41,7 +42,8 @@
         "properties": {
           "id": { "type": "string" }, "name": { "type": "string" }, "address": { "type": "string" }, "port": { "type": "integer" },
           "folder": { "type": "string", "example": "Отдел А / Отдел Б" },
-          "can_run": { "type": "boolean", "description": "есть право «Опрос и Dry-run» — можно запускать" }
+          "can_run": { "type": "boolean", "description": "есть право «Опрос и Dry-run» — можно запускать чтение" },
+          "can_update": { "type": "boolean", "description": "есть право «API: ставить обновления»" }
         }
       },
       "JobRequest": {
@@ -50,7 +52,8 @@
         "properties": {
           "action": { "type": "string", "example": "versions-check" },
           "hosts": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50, "description": "id из /hosts" },
-          "params": { "type": "object", "additionalProperties": { "type": "string" }, "description": "только объявленные у действия (GET /actions); нет — значение по умолчанию. Туннель «через этот ПК» (UPD_VIA_PC) через API не задаётся — 403 param_forbidden" }
+          "params": { "type": "object", "additionalProperties": { "type": "string" }, "description": "только объявленные у действия (GET /actions); нет — значение по умолчанию. Туннель «через этот ПК» (UPD_VIA_PC) через API не задаётся — 403 param_forbidden. У update-selected обязателен UPD_PKGS — от 1 до 100 имён пакетов через пробел" },
+          "apply": { "type": "boolean", "default": false, "description": "только для install-updates и update-selected: true — установить, false — предпросмотр" }
         }
       },
       "HostResult": {
@@ -60,13 +63,14 @@
           "status": { "type": "string", "enum": ["OK", "WARN", "FAIL", "SKIP"] },
           "summary": { "type": "string" }, "connect": { "type": "string", "description": "подключение: «SSH OK · CentOS Stream 9 (rhel)»" },
           "output": { "type": "string", "description": "вывод с хоста" },
-          "report": { "type": "object", "description": "разобранный отчёт: «Версии ПО» и CVE, аудит пользователей, прокси" }
+          "report": { "type": "object", "description": "разобранный отчёт: «Версии ПО» и CVE, аудит пользователей, прокси, обновление выбранных пакетов (changes, installed, missing, restart_services)" }
         }
       },
       "Job": {
         "type": "object",
         "properties": {
           "id": { "type": "string" }, "client": { "type": "string" }, "action": { "type": "string" }, "action_name": { "type": "string" },
+          "apply": { "type": "boolean", "description": "true — установка обновлений" },
           "params": { "type": "object", "additionalProperties": { "type": "string" } },
           "hosts": { "type": "array", "items": { "type": "string" } },
           "status": { "type": "string", "enum": ["running", "done", "failed"] },
@@ -84,7 +88,7 @@
   "paths": {
     "/actions": {
       "get": {
-        "summary": "Действия, доступные через API (только чтение)",
+        "summary": "Действия, доступные учётке: чтение и, с правом «API: ставить обновления», установка обновлений",
         "responses": {
           "200": { "description": "список", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Action" } } } } },
           "401": { "$ref": "#/components/responses/Unauthorized" }, "403": { "$ref": "#/components/responses/NoAccess" }
@@ -103,12 +107,17 @@
     "/jobs": {
       "post": {
         "summary": "Запустить действие на хостах",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JobRequest" } } } },
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/JobRequest" }, "examples": {
+          "read": { "summary": "Версии ПО и CVE", "value": { "action": "versions-check", "hosts": ["<id>"] } },
+          "update_all_preview": { "summary": "Все обновления: предпросмотр", "value": { "action": "install-updates", "hosts": ["<id>", "<id>"] } },
+          "update_all": { "summary": "Все обновления: установить", "value": { "action": "install-updates", "hosts": ["<id>", "<id>"], "apply": true } },
+          "update_packages": { "summary": "Только nginx и openssl", "value": { "action": "update-selected", "hosts": ["<id>"], "params": { "UPD_PKGS": "nginx openssl" }, "apply": true } }
+        } } } },
         "responses": {
           "202": { "description": "задание создано, результат — GET /jobs/{id}", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Job" } } } },
-          "400": { "description": "bad_request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "400": { "description": "bad_request — нет action, хостов 0 или больше 50, лишний параметр, apply у действия чтения, неверный UPD_PKGS", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "description": "action_not_readonly — действие меняет хост или не встроенное; param_forbidden — параметр закрыт для API (UPD_VIA_PC); forbidden — нет права на хост; no_access", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+          "403": { "description": "action_not_readonly — действие меняет хост (кроме установки обновлений) или не встроенное; param_forbidden — параметр закрыт для API (UPD_VIA_PC); forbidden — нет права на хост; no_access", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "404": { "description": "action_not_found, host_not_found", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "429": { "description": "too_many_jobs — у учётки уже идут 3 задания", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
           "503": { "description": "store_busy — задание не записалось, повторите", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } }

@@ -18,7 +18,7 @@ public sealed class ApiHostResult
     /// <summary>Подключение к хосту: «SSH OK · CentOS Stream 9 (rhel)».</summary>
     public string Connect { get; set; } = "";
     public string Output { get; set; } = "";
-    /// <summary>Разобранный отчёт, если действие его даёт: versions | users | proxy.</summary>
+    /// <summary>Разобранный отчёт, если действие его даёт: versions | users | proxy | update.</summary>
     public object? Report { get; set; }
 }
 
@@ -38,6 +38,8 @@ public sealed class ApiJob
     public string Client { get; set; } = "";
     public string Action { get; set; } = "";
     public string ActionName { get; set; } = "";
+    /// <summary>true — установка обновлений; false — чтение или предпросмотр.</summary>
+    public bool Apply { get; set; }
     public Dictionary<string, string> Params { get; set; } = new();
     public List<string> Hosts { get; set; } = new();
     /// <summary>running | done | failed</summary>
@@ -49,10 +51,10 @@ public sealed class ApiJob
 }
 
 /// <summary>
-/// Запуск действий через API (Ф8). Только встроенные действия с пометкой «только чтение» и без пометки «опасное».
-/// Защита — именно этот список: режим dry-run (apply:false) сдерживает только «опасные» действия, а их здесь нет,
-/// так что скрипт действия выполняется целиком. Параметры, которые меняют что-то вне хоста (туннель «через этот ПК»), закрыты.
-/// Нужно право «Опрос и Dry-run» на каждом хосте. Ключи хостов — только уже подтверждённые (спросить некого).
+/// Запуск действий через API (Ф8). Встроенные действия с пометкой «только чтение» и без пометки «опасное» — право «Опрос и Dry-run»
+/// на каждом хосте. Защита — именно этот список: dry-run (apply:false) сдерживает только «опасные» действия, а чтение выполняется целиком.
+/// Из меняющих — только установка обновлений (<see cref="UpdateActions"/>): право ApiUpdate на каждом хосте, без "apply": true — предпросмотр.
+/// Параметры, которые меняют что-то вне хоста (туннель «через этот ПК»), закрыты. Ключи хостов — только уже подтверждённые (спросить некого).
 /// Хосты на время — под замком, как у людей; итог — в History и аудит от имени учётки.
 /// </summary>
 public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILogger<ApiJobs> log)
@@ -64,6 +66,28 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
     public static IEnumerable<ActionDefinition> ReadOnlyActions =>
         BuiltinActions.All.Where(a => a.ReadOnly && !a.Destructive && !a.IsPowerShell);
 
+    public const int MaxPackages = 100;
+
+    /// <summary>Установка обновлений: всё сразу или только названные пакеты. Прочие меняющие действия в API закрыты.</summary>
+    public static IReadOnlyList<ActionDefinition> UpdateActions { get; } = new[]
+    {
+        BuiltinActions.All.First(a => a.Id == "install-updates"),
+        PackageUpdate.Definition(Array.Empty<string>(), false)
+    };
+
+    public static bool IsUpdate(string id) => UpdateActions.Any(a => a.Id == id);
+
+    /// <summary>Что видит учётка: установка обновлений — если право есть хоть где-то (на хост проверяется при запуске).</summary>
+    public static IEnumerable<ActionDefinition> ActionsFor(UserInfo user) =>
+        user.Grants.Any(g => g.Perms.Contains(Perm.ApiUpdate)) ? ReadOnlyActions.Concat(UpdateActions) : ReadOnlyActions;
+
+    /// <summary>Имена пакетов: через пробел или запятую, без повторов. null — список пуст, слишком длинный или имя недопустимо.</summary>
+    public static List<string>? ParsePackages(string? text)
+    {
+        var list = (text ?? "").Split(new[] { ' ', ',', ';', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal).ToList();
+        return list.Count is > 0 and <= MaxPackages && list.All(p => System.Text.RegularExpressions.Regex.IsMatch(p, @"\A[A-Za-z0-9][A-Za-z0-9._+:-]*\z")) ? list : null;
+    }
+
     /// <summary>
     /// Параметры, которых в API нет: туннель «через этот ПК» открывает хосту выход в интернет через сервер —
     /// по подсказке действия только по согласованию с ИБ, решает человек, а не внешний сервис. Всегда — значение по умолчанию.
@@ -74,19 +98,23 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
 
     public sealed record StartResult(int Code, string Error = "", string Message = "", ApiJob? Job = null);
 
-    public StartResult Start(ApiClient client, UserInfo user, string ip, string actionId, List<string> hostIds, Dictionary<string, string>? args)
+    public StartResult Start(ApiClient client, UserInfo user, string ip, string actionId, List<string> hostIds, Dictionary<string, string>? args, bool apply = false)
     {
         var who = $"api:{client.Name} ({ip})";
         actionId = (actionId ?? "").Trim();
-        var action = ReadOnlyActions.FirstOrDefault(a => a.Id == actionId);
+        var action = ReadOnlyActions.Concat(UpdateActions).FirstOrDefault(a => a.Id == actionId);
+        var update = action is not null && IsUpdate(action.Id);
+        var need = update ? Perm.ApiUpdate : Perm.RunCheck;
+        var needText = update ? "API: ставить обновления" : "Опрос и Dry-run";
         if (action is null)
         {
             var known = ActionCatalog.LoadAll().Any(a => a.Id == actionId);
             audit.Write(who, "API: отказ", known ? $"действие «{actionId}» меняет хост или не встроенное — через API не запускается" : $"нет действия «{actionId}»");
             return known
-                ? new(403, "action_not_readonly", "Через API запускаются только встроенные действия, которые получают информацию.")
+                ? new(403, "action_not_readonly", "Через API запускаются только встроенные действия, которые получают информацию, и установка обновлений.")
                 : new(404, "action_not_found", "Нет такого действия.");
         }
+        if (apply && !update) return new(400, "bad_request", $"Действие «{actionId}» только читает — \"apply\" для него не задаётся.");
         hostIds = (hostIds ?? new()).Where(h => !string.IsNullOrWhiteSpace(h)).Distinct().ToList();
         if (hostIds.Count == 0 || hostIds.Count > MaxHosts) return new(400, "bad_request", $"Нужно от 1 до {MaxHosts} хостов.");
         var all = store.LoadHosts();
@@ -97,10 +125,10 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
             var h = all.FirstOrDefault(x => x.Id == id && !x.IsWindows && !x.IsNetwork);
             // хост, которого учётка не видит, — «нет такого», как и несуществующий
             if (h is null || !Access.CanOn(user, Perm.HostsView, h, folders)) return new(404, "host_not_found", $"Нет хоста {id}.");
-            if (!Access.CanOn(user, Perm.RunCheck, h, folders))
+            if (!Access.CanOn(user, need, h, folders))
             {
-                audit.Write(who, "API: отказ", $"{action.Name}: нет права «Опрос и Dry-run» на {h.Config.Title}");
-                return new(403, "forbidden", $"Нет права запускать действия на {h.Config.Title}.");
+                audit.Write(who, "API: отказ", $"{action.Name}: нет права «{needText}» на {h.Config.Title}");
+                return new(403, "forbidden", $"Нет права «{needText}» на {h.Config.Title}.");
             }
             hosts.Add(h);
         }
@@ -115,6 +143,12 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
         var p = new Dictionary<string, string>();
         foreach (var prm in action.Parameters)
             p[prm.Name] = !ClosedParams.Contains(prm.Name) && args is not null && args.TryGetValue(prm.Name, out var v) ? v : prm.Default;
+        if (action.Id == PackageUpdate.ActionId)
+        {
+            if (ParsePackages(p[PackageUpdate.PkgsParam]) is not { } pkgs)
+                return new(400, "bad_request", $"{PackageUpdate.PkgsParam}: от 1 до {MaxPackages} имён пакетов через пробел (латиница, цифры, . _ + : -).");
+            p[PackageUpdate.PkgsParam] = string.Join(" ", pkgs);
+        }
 
         try { store.PruneApiJobs(TimeSpan.FromDays(7)); } catch (Exception ex) { log.LogWarning(ex, "API: чистка заданий"); }
         var n = _running.AddOrUpdate(client.Name, 1, (_, c) => c + 1);
@@ -125,7 +159,7 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
         }
         var job = new ApiJob
         {
-            Client = client.Name, Action = action.Id, ActionName = action.Name, Params = p,
+            Client = client.Name, Action = action.Id, ActionName = action.Name, Apply = apply, Params = p,
             Hosts = hosts.Select(h => h.Config.Title).ToList()
         };
         try { store.SaveApiJob(job); }
@@ -136,10 +170,26 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
             log.LogError(ex, "API: сохранить новое задание");
             return new(503, "store_busy", "Не удалось записать задание — повторите позже.");
         }
-        audit.Write(who, "API: запуск", $"{action.Name} на {string.Join(", ", job.Hosts)} · задание {job.Id}");
+        audit.Write(who, "API: запуск", $"{What(job)} на {string.Join(", ", job.Hosts)} · задание {job.Id}");
         _ = Task.Run(() => Run(job, action, hosts, who));
         return new(202, Job: job);
     }
+
+    /// <summary>Для аудита: действие, установка это или предпросмотр, и какие пакеты.</summary>
+    private static string What(ApiJob j) => j.ActionName
+        + (!IsUpdate(j.Action) ? "" : j.Apply ? " (установка)" : " (предпросмотр)")
+        + (j.Params.TryGetValue(PackageUpdate.PkgsParam, out var pk) ? ": " + pk : "");
+
+    /// <summary>Отчёт обновления для ответа: пары «имя, версия» — объектами (кортежи в JSON пустые).</summary>
+    public static object? UpdateReport(PackageUpdateReport? u) => u is null ? null : new
+    {
+        host = u.Host, package_manager = u.PackageManager, preview = u.Preview, nothing_to_do = u.NothingToDo,
+        packages = u.Packages, missing = u.Missing,
+        changes = u.Changes.Select(c => new { section = c.SectionText, name = c.Name, version = c.Version }).ToList(),
+        removal_count = u.RemovalCount,
+        installed = u.Installed.Select(i => new { name = i.Name, version = i.Version }).ToList(),
+        restart_services = u.RestartServices, exit_code = u.ExitCode, error = u.Error
+    };
 
     private async Task Run(ApiJob job, ActionDefinition action, List<StoredHost> hosts, string who)
     {
@@ -166,7 +216,8 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
             var preflight = new Dictionary<string, string>();
             var progress = new SyncProgress<PlanProgress>(pr =>
             {
-                if (pr.Row is not { } row || row.Status is "RUN" or "INFO" or "DRY-RUN") return;
+                // предпросмотр обновлений приходит строкой DRY-RUN, его итог — в SimStatus
+                if (pr.Row is not { } row || row.Status is "RUN" or "INFO" || (row.Status == "DRY-RUN" && pr.SimStatus is null)) return;
                 StoredHost? stored = null;
                 if (pr.Host is not null) map.TryGetValue(pr.Host, out stored);
                 if (stored is null) return;
@@ -180,13 +231,13 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
                 lock (gate)
                     job.Results.Add(new ApiHostResult
                     {
-                        HostId = stored.Id, Host = stored.Config.Title, Status = row.Status, Summary = row.Preview, Output = row.Detail,
-                        Report = (object?)row.Versions ?? (object?)row.Audit ?? row.Proxy
+                        HostId = stored.Id, Host = stored.Config.Title, Status = pr.SimStatus ?? row.Status, Summary = row.Preview, Output = row.Detail,
+                        Report = (object?)row.Versions ?? (object?)row.Audit ?? (object?)row.Proxy ?? UpdateReport(row.PackageUpdate)
                     });
             });
             var args = job.Params.ToDictionary(kv => action.Id + ":" + kv.Key, kv => kv.Value);
-            // apply: false — всегда dry-run
-            var result = await new PlanRunner().RunAsync(connect, new[] { action }, false, progress, CancellationToken.None, args);
+            // apply — только у установки обновлений и только по явному "apply": true (проверено в Start)
+            var result = await new PlanRunner().RunAsync(connect, new[] { action }, job.Apply && IsUpdate(action.Id), progress, CancellationToken.None, args);
             if (result.History.Count > 0) store.AppendHistory(result.History, who);
             foreach (var h in free.Where(h => job.Results.All(r => r.HostId != h.Id)))
                 job.Results.Add(new ApiHostResult { HostId = h.Id, Host = h.Config.Title, Status = "FAIL", Summary = "нет результата (см. History)" });
@@ -208,7 +259,7 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
             _running.AddOrUpdate(job.Client, 0, (_, n) => Math.Max(0, n - 1));
             job.Finished = DateTime.UtcNow;
             try { store.SaveApiJob(job); } catch (Exception ex) { log.LogError(ex, "API: сохранить задание"); }
-            audit.Write(who, "API: итог", $"{job.ActionName}: {job.Message} · задание {job.Id}");
+            audit.Write(who, "API: итог", $"{What(job)}: {job.Message} · задание {job.Id}");
         }
     }
 

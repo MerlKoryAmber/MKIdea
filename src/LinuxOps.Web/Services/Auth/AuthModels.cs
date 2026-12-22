@@ -11,6 +11,7 @@ public static class Perm
     public const string FleetAccept = "fleet.accept"; // Vulnerabilities: отметка «Не касается нас» с причиной (принять риск)
     public const string RunCheck = "run.check";       // опрос и Dry-run (только чтение на хостах)
     public const string RunApply = "run.apply";       // «Применить», «Обновить отмеченное», «Добавить пользователя»
+    public const string ApiUpdate = "api.update";     // API: учётка сервиса ставит обновления (людям ничего не даёт — у них RunApply)
     public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
     public const string History = "history.view";     // вкладка History: запуски по своим хостам
     public const string Reports = "reports.view";     // вкладка Reports: сводки по своим хостам
@@ -38,6 +39,7 @@ public static class Perm
         (FleetAccept, "Vulnerabilities: отмечать «Не касается нас» (принять риск, с причиной)"),
         (RunCheck, "Опрос и Dry-run (только чтение на хостах)"),
         (RunApply, "Применять: изменения на хостах, обновления, пользователи"),
+        (ApiUpdate, "API: ставить обновления — все или выбранные пакеты (только для сервисов API)"),
         (Actions, "Вкладка Actions: каталог, план, запуск"),
         (History, "Вкладка History: запуски по своим хостам"),
         (Reports, "Вкладка Reports: сводки по своим хостам"),
@@ -74,7 +76,7 @@ public static class Perm
 
     public static string Short(string id) => id switch
     {
-        HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить",
+        HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить", ApiUpdate => "API: обновления",
         Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
@@ -123,7 +125,7 @@ public sealed class Assignment
     public bool IsGroup { get; set; } = true;
     /// <summary>Локальный пользователь сервиса (не AD). Тот же логин в AD — другой человек.</summary>
     public bool Local { get; set; }
-    /// <summary>Сервисная учётка API (по токену). Права из ролей ей нужны те же, но API само по себе — только чтение.</summary>
+    /// <summary>Сервисная учётка API (по токену). Права из ролей ей нужны те же; меняет хосты только с правом ApiUpdate — установка обновлений.</summary>
     public bool Api { get; set; }
     public string RoleId { get; set; } = "";
     /// <summary>all | folder | host</summary>
@@ -143,8 +145,8 @@ public sealed class Assignment
 }
 
 /// <summary>
-/// Сервисная учётка API (Ф8): внешний сервис по токену запускает только встроенные действия «только чтение»
-/// и забирает их результат. Токен хранится только хэшем (SHA-256), показывается один раз при выпуске.
+/// Сервисная учётка API (Ф8): внешний сервис по токену запускает встроенные действия «только чтение»,
+/// а с правом ApiUpdate — и установку обновлений, и забирает их результат. Токен хранится только хэшем (SHA-256), показывается один раз при выпуске.
 /// </summary>
 public sealed class ApiClient
 {

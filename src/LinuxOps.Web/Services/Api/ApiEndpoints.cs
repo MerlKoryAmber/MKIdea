@@ -5,8 +5,8 @@ using LinuxOps.Web.Services.Auth;
 namespace LinuxOps.Web.Services.Api;
 
 /// <summary>
-/// REST API для внешних сервисов (Ф8) — только чтение: список информационных действий, хосты учётки,
-/// запуск задания и его результат. Вход — `Authorization: Bearer lo_…` сервисной учётки; cookie не принимаются.
+/// REST API для внешних сервисов (Ф8): список действий, хосты учётки, запуск задания и его результат.
+/// Действия — только чтение; с правом «API: ставить обновления» — ещё установка обновлений (0.7.42). Вход — `Authorization: Bearer lo_…` сервисной учётки; cookie не принимаются.
 /// Ошибки — {"error":{"code","message"}}. Описание — /api/v1/openapi.json.
 /// </summary>
 public static class ApiEndpoints
@@ -16,7 +16,7 @@ public static class ApiEndpoints
         public string Who => $"api:{Client.Name} ({Ip})";
     }
 
-    public sealed record JobRequest(string? Action, List<string>? Hosts, Dictionary<string, string>? Params);
+    public sealed record JobRequest(string? Action, List<string>? Hosts, Dictionary<string, string>? Params, bool Apply = false);
 
     // отказы в аудит — не чаще раза в минуту на ключ (адрес или учётку): перебор токенов не засорит журнал
     private static readonly ConcurrentDictionary<string, DateTime> DenyLogged = new();
@@ -73,9 +73,9 @@ public static class ApiEndpoints
         {
             var (c, fail) = Authenticate(ctx, store, audit);
             if (c is null) return fail!;
-            return Results.Json(ApiJobs.ReadOnlyActions.Select(a => new
+            return Results.Json(ApiJobs.ActionsFor(c.User).Select(a => new
             {
-                id = a.Id, name = a.Name, description = a.Description, distros = a.Distros, timeout_seconds = a.TimeoutSeconds,
+                id = a.Id, name = a.Name, description = a.Description, distros = a.Distros, timeout_seconds = a.TimeoutSeconds, changes = ApiJobs.IsUpdate(a.Id),
                 @params = ApiJobs.ApiParams(a).Select(p => new { name = p.Name, label = p.Label, kind = p.Kind.Length > 0 ? p.Kind : "text", @default = p.Default })
             }), ApiJob.Json);
         });
@@ -89,7 +89,8 @@ public static class ApiEndpoints
             {
                 id = h.Id, name = h.Config.Title, address = h.Config.Host, port = h.Config.Port,
                 folder = FolderPath(h.Config.FolderId, folders),
-                can_run = Access.CanOn(c.User, Perm.RunCheck, h, folders)
+                can_run = Access.CanOn(c.User, Perm.RunCheck, h, folders),
+                can_update = Access.CanOn(c.User, Perm.ApiUpdate, h, folders)
             }), ApiJob.Json);
         });
 
@@ -101,7 +102,7 @@ public static class ApiEndpoints
             try { req = await ctx.Request.ReadFromJsonAsync<JobRequest>(ApiJob.Json); }
             catch (Exception e) when (e is JsonException or InvalidOperationException) { req = null; }
             if (req is null || string.IsNullOrWhiteSpace(req.Action)) return Error(400, "bad_request", "Тело: {\"action\":\"versions-check\",\"hosts\":[\"<id>\"],\"params\":{}}");
-            var r = jobs.Start(c.Client, c.User, c.Ip, req.Action, req.Hosts ?? new(), req.Params);
+            var r = jobs.Start(c.Client, c.User, c.Ip, req.Action, req.Hosts ?? new(), req.Params, req.Apply);
             return r.Job is { } j
                 ? Results.Json(View(j, false), ApiJob.Json, statusCode: 202)
                 : Error(r.Code, r.Error, r.Message);
@@ -129,7 +130,7 @@ public static class ApiEndpoints
     /// <summary>Задание для ответа: со списком результатов или без них.</summary>
     private static ApiJob View(ApiJob j, bool full) => full ? j : new ApiJob
     {
-        Id = j.Id, Client = j.Client, Action = j.Action, ActionName = j.ActionName, Params = j.Params, Hosts = j.Hosts,
+        Id = j.Id, Client = j.Client, Action = j.Action, ActionName = j.ActionName, Apply = j.Apply, Params = j.Params, Hosts = j.Hosts,
         Status = j.Status, Message = j.Message, Started = j.Started, Finished = j.Finished, Results = new()
     };
 

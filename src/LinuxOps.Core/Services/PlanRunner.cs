@@ -12,6 +12,8 @@ public sealed class PlanProgress
     /// <summary>Кусок живого вывода для строки RUN с этим заголовком.</summary>
     public string? Live { get; init; }
     public string? LiveKey { get; init; }
+    /// <summary>Итог предпросмотра (строка DRY-RUN): OK | WARN — вывод не разобран | FAIL.</summary>
+    public string? SimStatus { get; init; }
 }
 
 public sealed class PlanRunResult
@@ -172,7 +174,11 @@ public sealed class PlanRunner
                         sim.ActionName = action.Name;
                         var simRow = FromActionResult(host.Name, action.Name, sim, simTunnel, isPreview: true);
                         simRow = MakeRow("DRY-RUN", simRow.Title, simRow.Preview, simRow.Detail, sim.Ok, simRow.PackageUpdate);
-                        progress.Report(new PlanProgress { Row = simRow, Host = host });
+                        // dnf --assumeno отвечает кодом 1 и на успех, и на ошибку — «Установить обновления» судим по итоговой строке
+                        var simStatus = !sim.Ok ? "FAIL"
+                            : action.Id == "install-updates" && SummarizeInstall(sim.StdOut + "\n" + sim.StdErr) is null
+                                ? (InstallError(sim.StdOut + "\n" + sim.StdErr) is null ? "WARN" : "FAIL") : "OK";
+                        progress.Report(new PlanProgress { Row = simRow, Host = host, SimStatus = simStatus });
                         Remember(history, ToHistory(mode, host.Name, action.Name, simRow));
                     }
                     else
@@ -441,7 +447,7 @@ public sealed class PlanRunner
 
         var preview = string.Equals(r.ActionId, "check-updates", StringComparison.OrdinalIgnoreCase)
             ? SummarizeUpdates(r.StdOut + "\n" + r.StdErr)
-            : string.Equals(r.ActionId, "install-updates", StringComparison.OrdinalIgnoreCase) && SummarizeInstall(r.StdOut + "\n" + r.StdErr) is { } installed
+            : string.Equals(r.ActionId, "install-updates", StringComparison.OrdinalIgnoreCase) && (SummarizeInstall(r.StdOut + "\n" + r.StdErr) ?? InstallError(r.StdOut + "\n" + r.StdErr)) is { } installed
                 ? installed
                 : LastNonEmptyLine(r.StdOut) ?? FirstNonEmptyLine(r.StdErr) ?? r.Summary;
         if (preview.Length > 120) preview = preview[..117] + "…";
@@ -511,6 +517,13 @@ public sealed class PlanRunner
         if (t.Contains("Nothing to do", StringComparison.OrdinalIgnoreCase) || System.Text.RegularExpressions.Regex.IsMatch(t, @"\b0 upgraded, 0 newly installed"))
             return "нечего обновлять";
         return null;
+    }
+
+    /// <summary>Ошибка менеджера пакетов: «Error: …» (dnf / yum) или «E: …» (apt). null — такой строки нет.</summary>
+    public static string? InstallError(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(SshRunner.NormalizeLf(text), @"^(?:Error|E): *(\S.*)$", System.Text.RegularExpressions.RegexOptions.Multiline);
+        return m.Success ? "ошибка: " + m.Groups[1].Value.Trim() : null;
     }
 
     public static string SummarizeUpdates(string text)
