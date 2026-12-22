@@ -99,9 +99,11 @@ public static partial class CveCheck
             var kev = await Kev(ctx);
             // одинаковые продукты (php и php-fpm из одного srpm, один образ в нескольких контейнерах) — один разбор
             var memo = new Dictionary<string, Task<Eval>>(StringComparer.Ordinal);
+            var rows = new List<(VersionItem, PlanInfo)>();
             foreach (var item in r.Items)
             {
                 var plan = Plan(r, item);
+                rows.Add((item, plan));
                 item.CveSource = plan.Source;
                 if (plan.Kind == "none")
                 {
@@ -128,6 +130,9 @@ public static partial class CveCheck
                 }
             }
             await Releases(r, ctx);
+            // второй проход: записи, которые NVD ещё не привязала к версиям. Не успели — основной итог уже есть
+            try { await Pending(rows, kev, ctx); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { ctx.Errors.Add($"{PendingName}: {TimeoutText(ctx)}"); }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -224,7 +229,14 @@ public static partial class CveCheck
         if (p.Kind == "rh") error = await RedHat(p, open, ctx);
         else if (p.Kind == "osv") error = await Osv(p, open, ctx);
         else error = await Nvd(p, open, ctx);
+        var (hits, fixes) = await Rank(open, kev, ctx);
+        return new Eval(hits, error, fixes);
+    }
 
+    /// <summary>Срочные из незакрытых: атакуют (KEV), вероятность атаки (EPSS) или по сети с оценкой от 9.</summary>
+    private static async Task<(List<CveHit> Hits, Dictionary<string, Evr> Fixes)> Rank(
+        List<(string Id, double Score, bool Net, string Title, string Fix, Evr FixEvr)> open, HashSet<string> kev, Ctx ctx)
+    {
         var epss = await Epss(open.Where(o => !kev.Contains(o.Id) && !(o.Net && o.Score >= ScoreNow)).Select(o => o.Id), ctx);
         var hits = new List<CveHit>();
         var fixes = new Dictionary<string, Evr>(StringComparer.Ordinal);
@@ -238,10 +250,12 @@ public static partial class CveCheck
             hits.Add(new CveHit(o.Id, o.Score, o.Net, inKev, e, level, o.Fix, o.Title));
             if (o.FixEvr.Version is { Length: > 0 }) fixes[o.Id] = o.FixEvr;
         }
-        hits = hits.OrderBy(h => h.Level == "now" ? 0 : 1).ThenByDescending(h => h.Kev).ThenByDescending(h => h.Epss ?? 0)
-                   .ThenByDescending(h => h.Score).ThenByDescending(h => h.Id, StringComparer.Ordinal).ToList();
-        return new Eval(hits, error, fixes);
+        return (Sort(hits), fixes);
     }
+
+    private static List<CveHit> Sort(IEnumerable<CveHit> hits) =>
+        hits.OrderBy(h => h.Level == "now" ? 0 : 1).ThenByDescending(h => h.Kev).ThenByDescending(h => h.Epss ?? 0)
+            .ThenByDescending(h => h.Score).ThenByDescending(h => h.Id, StringComparer.Ordinal).ToList();
 
     /// <summary>Закроет ли CVE обновление, которое уже предлагает репозиторий хоста.</summary>
     private static string WithRepoUpdate(CveHit h, Eval ev, VersionItem item)
@@ -773,11 +787,11 @@ public static partial class CveCheck
     private static DateTime _nvdLast = DateTime.MinValue;
 
     /// <summary>Ответ из кэша (не старше суток) или из сети; сеть не ответила — устаревший кэш с пометкой. postBody — POST (OSV querybatch).</summary>
-    private static async Task<Fetched> Get(string key, string url, Ctx ctx, bool nvd = false, string? postBody = null)
+    private static async Task<Fetched> Get(string key, string url, Ctx ctx, bool nvd = false, string? postBody = null, TimeSpan? ttl = null)
     {
         var file = Path.Combine(CacheDir, Safe(key) + ".json");
         var fi = new FileInfo(file);
-        if (fi.Exists && DateTime.Now - fi.LastWriteTime < Ttl)
+        if (fi.Exists && DateTime.Now - fi.LastWriteTime < (ttl ?? Ttl))
         {
             // испорченный кэш (не JSON) — как будто его нет: спросить базу заново
             try { var cached = await File.ReadAllTextAsync(file, ctx.Token); if (IsJson(cached)) return new Fetched(cached, ""); } catch (IOException) { }
@@ -790,7 +804,7 @@ public static partial class CveCheck
         ctx.InFlight.AddOrUpdate(source, 1, (_, n) => n + 1);
         try
         {
-            var body = nvd ? await GetNvd(url, ctx.Token)
+            var body = nvd ? await GetNvd(url, ctx.Token, yields: ttl is not null)
                 : postBody is not null ? await PostText(url, postBody, ctx.Token)
                 : await GetText(url, ctx.Token);
             ok = true;
@@ -844,7 +858,19 @@ public static partial class CveCheck
     }
 
     /// <summary>NVD без ключа — 5 запросов за 30 с: один запрос за раз и пауза; 403/429/503 — повтор после паузы.</summary>
-    private static async Task<string> GetNvd(string url, CancellationToken ct)
+    /// <remarks>yields — запрос второго прохода: пропускает вперёд основную сверку других хостов, чтобы та уложилась во время.</remarks>
+    private static async Task<string> GetNvd(string url, CancellationToken ct, bool yields = false)
+    {
+        if (yields)
+            while (Volatile.Read(ref _nvdMain) > 0) await Task.Delay(250, ct);
+        else Interlocked.Increment(ref _nvdMain);
+        try { return await GetNvdQueued(url, ct); }
+        finally { if (!yields) Interlocked.Decrement(ref _nvdMain); }
+    }
+
+    private static int _nvdMain;
+
+    private static async Task<string> GetNvdQueued(string url, CancellationToken ct)
     {
         var key = NvdKey;
         var gap = TimeSpan.FromMilliseconds(key.Length > 0 ? 700 : 6500);
