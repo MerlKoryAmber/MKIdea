@@ -263,6 +263,8 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 .grid tbody tr:nth-child(even) { background: var(--row-alt); }
 .grid tbody tr:hover { background: var(--hover-soft); }
 .grid tbody tr.selected { background: var(--selected); }
+.hist-why { color: var(--muted); font-size: 11.5px; white-space: normal; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.hist-warn { color: var(--warn); font-weight: 600; } .hist-fail { color: var(--offline); font-weight: 600; }
 .history-detail { display: flex; flex-direction: column; margin: 10px 10px 10px 0; min-height: 0; }
 /* Парк: слева узкий список хостов, справа — продукты и все номера CVE с переносом */
 .fleet { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(520px, 560px) minmax(0, 1fr); gap: 8px; }

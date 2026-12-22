@@ -61,7 +61,9 @@
         "properties": {
           "host_id": { "type": "string" }, "host": { "type": "string" },
           "status": { "type": "string", "enum": ["OK", "WARN", "FAIL", "SKIP"] },
-          "summary": { "type": "string" }, "connect": { "type": "string", "description": "подключение: «SSH OK · CentOS Stream 9 (rhel)»" },
+          "summary": { "type": "string" },
+          "reasons": { "type": "array", "items": { "type": "string" }, "description": "за что WARN, FAIL или SKIP — по строке на причину; у OK пусто", "example": ["OpenSSL 3.0.13 в web — ветка 3.0 без поддержки с 07.09.2026"] },
+          "connect": { "type": "string", "description": "подключение: «SSH OK · CentOS Stream 9 (rhel)»" },
           "output": { "type": "string", "description": "вывод с хоста" },
           "report": { "type": "object", "description": "разобранный отчёт: «Версии ПО» и CVE, аудит пользователей, прокси, обновление выбранных пакетов (changes, installed, missing, restart_services)" }
         }

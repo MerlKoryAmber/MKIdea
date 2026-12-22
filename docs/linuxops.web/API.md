@@ -245,7 +245,11 @@ $key = [uri]::EscapeDataString('gitlab:git.example.ru/group/app')
   "started": "2026-11-22T11:07:02Z", "finished": "2026-11-22T11:08:10Z",
   "results": [ {
     "host_id": "…", "host": "vm-188", "status": "WARN",
-    "summary": "nginx 1.20.1, OpenSSL 3.5.9, … · CVE закрыть сейчас: 4",
+    "summary": "nginx 1.20.1, OpenSSL 3.5.9, … · внимание: 1 (…) · есть новее: 1 (…)",
+    "reasons": [
+      "OpenSSL 3.0.13 в web — ветка 3.0 без поддержки с 07.09.2026",
+      "Python 3.9.25 — есть обновление 3.9.25-18.el9"
+    ],
     "connect": "SSH OK · CentOS Stream 9 (rhel)",
     "output": "<вывод с хоста>",
     "report": { "…": "…" }
@@ -254,6 +258,7 @@ $key = [uri]::EscapeDataString('gitlab:git.example.ru/group/app')
 ```
 
 - `status` задания: `running` | `done` | `failed`. `failed` — сбой самого задания (в том числе «прервано: служба перезапускалась»), текст в `message`.
+- `reasons` хоста (с 0.7.45) — за что `WARN`, `FAIL` или `SKIP`, по строке на причину; у `OK` пусто. У `versions-check` `WARN` не ошибка: опрос прошёл, есть замечания.
 - `apply` — была ли это установка.
 - `status` хоста: `OK` | `WARN` | `FAIL` | `SKIP`. У `update-selected` `WARN` — обновилось, но службам нужен перезапуск; у предпросмотра `install-updates` — вывод менеджера пакетов не разобран, смотрите `output`. `SKIP` — хост занят другим действием (`занят: <кто>, <что>`) или тот же адрес и порт уже есть в задании под другим именем.
 - Время — UTC, ISO 8601. Имена полей — `snake_case`, кириллица без `\u`.

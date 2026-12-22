@@ -200,6 +200,7 @@ public sealed class VersionReport
 
     // ---------- доступность из сети (VersionsExposure) ----------
     /// <summary>Кто слушает сеть на хосте: адрес из ss и программа (/proc/PID/exe).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] // кортежи в JSON пустые; итог — в ExposureText строк
     public List<(string Addr, string Exe)> Listeners { get; } = new();
     /// <summary>Под каким uid смотрели ss; пусто — ss нет.</summary>
     public string ListenUid { get; set; } = "";
@@ -208,10 +209,25 @@ public sealed class VersionReport
     /// <summary>Под каким uid смотрели процессы: место → uid.</summary>
     public Dictionary<string, string> ProcUid { get; } = new(StringComparer.Ordinal);
     /// <summary>Путь программы → куда ведёт (readlink -f): (место, путь) → путь.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] // ключ-кортеж JSON не пишет: задание API из-за него не сохранялось (до 0.7.45)
     public Dictionary<(string, string), string> Resolved { get; } = new();
 
     public int BadCount => Items.Count(i => i.Severity == "bad" || i.NowCves.Count > 0);
     public int WarnCount => Items.Count(i => i.Severity == "warn");
+
+    /// <summary>За что строка WARN: «OpenSSL 3.0.13 в web — ветка 3.0 без поддержки с …». bad — серьёзное (<see cref="BadCount"/>), иначе — просто есть обновление.</summary>
+    public List<string> Reasons(bool bad) => Items
+        .Where(i => (i.Severity == "bad" || i.NowCves.Count > 0) == bad && (bad || i.Severity == "warn"))
+        .Select(i => $"{i.ProductText} {i.Version}{(i.Container.Length > 0 ? $" в {i.Container}" : "")} — "
+                     + string.Join(", ", new[]
+                     {
+                         i.NowCves.Count > 0 ? $"закрыть сейчас {i.NowCves.Count} CVE" : "",
+                         i.Severity is "bad" or "warn" ? i.StateText : ""
+                     }.Where(x => x.Length > 0)))
+        .Distinct().ToList();
+
+    private static string Short(List<string> reasons) =>
+        string.Join("; ", reasons.Take(3)) + (reasons.Count > 3 ? $"; ещё {reasons.Count - 3}" : "");
 
     /// <summary>Дистрибутив по месту: "" — хост, иначе имя контейнера → «centos 9».</summary>
     public Dictionary<string, string> Os { get; } = new(StringComparer.Ordinal);
@@ -281,9 +297,12 @@ public sealed class VersionReport
             if (Containers.Count > 0) parts.Add($"контейнеров {Containers.Count}");
             var nowProducts = Items.Count(i => i.NowCves.Count > 0);
             if (nowProducts > 0) parts.Add($"CVE закрыть сейчас: {CveNowCount} (продуктов: {nowProducts})");
-            if (BadCount > 0) parts.Add($"внимание: {BadCount}");
-            else if (WarnCount > 0) parts.Add($"обновлений: {WarnCount}");
-            else if (IsFirmware && CveOff) parts.Add("CVE не сверялись"); // у прошивки, кроме CVE, проверять нечего
+            var bad = Reasons(true);
+            var warn = Reasons(false);
+            if (bad.Count > 0) parts.Add($"внимание: {bad.Count} ({Short(bad)})");
+            if (warn.Count > 0) parts.Add($"есть новее: {warn.Count} ({Short(warn)})");
+            if (bad.Count + warn.Count > 0) return string.Join(" · ", parts);
+            if (IsFirmware && CveOff) parts.Add("CVE не сверялись"); // у прошивки, кроме CVE, проверять нечего
             else parts.Add("замечаний нет");
             return string.Join(" · ", parts);
         }
@@ -828,6 +847,12 @@ public static class VersionsCheck
         sb.AppendLine(r.UpdatesText);
         if (r.TunnelLog.Length > 0) sb.AppendLine(r.TunnelLog);
         if (r.CveSummary.Length > 0) sb.AppendLine(r.CveSummary);
+        var reasons = r.Reasons(true).Concat(r.Reasons(false)).ToList();
+        if (reasons.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Почему WARN:");
+            foreach (var x in reasons) sb.AppendLine("  • " + x);
+        }
         sb.AppendLine();
         foreach (var g in r.Items.GroupBy(i => i.Container))
         {

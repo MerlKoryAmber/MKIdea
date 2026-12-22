@@ -15,6 +15,8 @@ public sealed class ApiHostResult
     /// <summary>OK | WARN | FAIL | SKIP</summary>
     public string Status { get; set; } = "";
     public string Summary { get; set; } = "";
+    /// <summary>За что WARN, FAIL или SKIP — по строке на причину; у OK пусто (0.7.45).</summary>
+    public List<string> Reasons { get; set; } = new();
     /// <summary>Подключение к хосту: «SSH OK · CentOS Stream 9 (rhel)».</summary>
     public string Connect { get; set; } = "";
     public string Output { get; set; } = "";
@@ -191,6 +193,28 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
         restart_services = u.RestartServices, exit_code = u.ExitCode, error = u.Error
     };
 
+    /// <summary>За что статус хоста: у «Версий ПО» — каждая программа отдельно, у остальных — итог действия.</summary>
+    public static List<string> ReasonsOf(ApiHostResult r)
+    {
+        if (r.Status is not ("WARN" or "FAIL" or "SKIP")) return new();
+        var list = r.Report is VersionReport v ? v.Reasons(true).Concat(v.Reasons(false)).ToList() : new();
+        return list.Count > 0 ? list : r.Summary.Length > 0 ? new() { r.Summary } : new();
+    }
+
+    /// <summary>
+    /// Записать итог. Не записался с отчётами — ещё раз без них: иначе задание висело бы «running» до перезапуска службы,
+    /// а потом стало «failed», хотя хосты опрошены.
+    /// </summary>
+    private void Save(ApiJob job)
+    {
+        try { store.SaveApiJob(job); return; }
+        catch (Exception ex) { log.LogError(ex, "API: сохранить задание {Id}", job.Id); }
+        foreach (var r in job.Results) r.Report = null;
+        job.Message += " · разобранные отчёты не сохранились (см. output)";
+        try { store.SaveApiJob(job); }
+        catch (Exception ex) { log.LogError(ex, "API: сохранить задание {Id} без отчётов", job.Id); }
+    }
+
     private async Task Run(ApiJob job, ActionDefinition action, List<StoredHost> hosts, string who)
     {
         var got = new List<string>();
@@ -243,6 +267,7 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
                 job.Results.Add(new ApiHostResult { HostId = h.Id, Host = h.Config.Title, Status = "FAIL", Summary = "нет результата (см. History)" });
             foreach (var r in job.Results)
                 if (preflight.TryGetValue(r.HostId, out var pf)) r.Connect = pf;
+            foreach (var r in job.Results) r.Reasons = ReasonsOf(r);
             job.Status = "done";
             var c = (string s) => job.Results.Count(r => r.Status == s);
             job.Message = $"{c("OK")} OK, {c("WARN")} WARN, {c("FAIL")} FAIL, {c("SKIP")} SKIP";
@@ -258,7 +283,7 @@ public sealed class ApiJobs(WebStore store, HostLocks locks, AuditLog audit, ILo
             if (got.Count > 0) locks.Release(got);
             _running.AddOrUpdate(job.Client, 0, (_, n) => Math.Max(0, n - 1));
             job.Finished = DateTime.UtcNow;
-            try { store.SaveApiJob(job); } catch (Exception ex) { log.LogError(ex, "API: сохранить задание"); }
+            Save(job);
             audit.Write(who, "API: итог", $"{What(job)}: {job.Message} · задание {job.Id}");
         }
     }

@@ -104,12 +104,15 @@
                                 </tbody>
                                 break;
                             default:
-                                <thead><tr><th style="width:140px">Когда</th><th style="width:70px">Режим</th><th style="width:120px">Хост</th><th>Действие</th><th style="width:70px">Статус</th><th style="width:110px">Кто</th></tr></thead>
+                                <thead><tr><th style="width:140px">Когда</th><th style="width:70px">Режим</th><th style="width:120px">Хост</th><th>Действие</th><th style="width:80px">Статус</th><th style="width:150px">Кто</th></tr></thead>
                                 <tbody>
                                     @foreach (var (e, who) in _rows)
                                     {
                                         <tr class="@(ReferenceEquals(e, _sel) ? "selected" : "")" @onclick="() => _sel = e">
-                                            <td>@e.AtLocalText</td><td>@e.Mode</td><td class="ell">@e.Host</td><td class="ell">@e.Action</td><td>@e.Status</td><td>@who</td>
+                                            <td>@e.AtLocalText</td><td>@e.Mode</td><td class="ell">@e.Host</td><td title="@e.Preview">
+                                                <div class="ell">@e.Action</div>
+                                                @if (Reason(e) is { Length: > 0 } why) { <div class="hist-why">@why</div> }
+                                            </td><td class="hist-@e.Status.ToLowerInvariant()">@e.Status</td><td class="ell" title="@who">@who</td>
                                         </tr>
                                     }
                                 </tbody>
@@ -202,6 +205,15 @@
             _search?.ReloadDefault(returning: true);
         }
         else Reload();
+    }
+
+    /// <summary>Под действием — за что WARN или FAIL. У «Версий ПО» итог начинается с перечня программ: он здесь не нужен.</summary>
+    public static string Reason(HistoryEntry e)
+    {
+        if (e.Status is not ("WARN" or "FAIL")) return "";
+        var at = new[] { " · CVE закрыть сейчас:", " · внимание:", " · есть новее:", " · обновлений:" }
+            .Select(x => e.Preview.IndexOf(x, StringComparison.Ordinal)).Where(i => i >= 0).DefaultIfEmpty(-1).Min();
+        return at < 0 ? e.Preview : e.Preview[(at + 3)..];
     }
 
     private enum Mode { History, Audit, Sessions }
