@@ -17,10 +17,10 @@ public static partial class ProjectCheck
     private static readonly TimeSpan Budget = TimeSpan.FromMinutes(6);
     private const int MaxFiles = 200;
 
-    public static async Task<ProjectReport> Run(ProjectConfig project, IReadOnlyList<HostConfig> hosts, Action<string>? progress, CancellationToken ct)
+    public static async Task<ProjectReport> Run(ProjectConfig project, RepoAccess access, IReadOnlyList<HostConfig> hosts, Action<string>? progress, CancellationToken ct)
     {
         var report = new ProjectReport { Repo = project.Repo, Key = project.Key, CheckedAt = DateTime.Now };
-        var source = RepoSources.For(project);
+        var source = access.For(project);
 
         // ---------- репозиторий ----------
         progress?.Invoke("чтение репозитория");

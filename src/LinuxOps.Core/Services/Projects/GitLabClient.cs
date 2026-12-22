@@ -37,12 +37,6 @@ public sealed class GitLabClient : IRepoSource
     /// <summary>«https://git.example.ru», без «/» в конце.</summary>
     public string Server { get; }
 
-    public static GitLabClient? FromSettings()
-    {
-        var (url, token, ignoreCert) = DefaultsStore.GitLab;
-        return url.Length > 0 && token.Length > 0 ? new GitLabClient(url, token, ignoreCert) : null;
-    }
-
     /// <summary>Приводит введённый адрес к «https://сервер[:порт][/папка]». Возвращает текст ошибки или null.</summary>
     public static string? Normalize(string input, out string server)
     {

@@ -15,14 +15,16 @@ public sealed partial class WebSession : IDisposable
     private readonly WebStore _store;
     private readonly HostLocks _locks;
     private readonly AuditLog _audit;
+    private readonly ProjectChecks _projects;
     private readonly PlanRunner _runner = new();
     private Timer? _tick;
 
-    public WebSession(WebStore store, HostLocks locks, AuditLog audit, PromptChannel prompts, UiDialogs dialogs)
+    public WebSession(WebStore store, HostLocks locks, AuditLog audit, PromptChannel prompts, UiDialogs dialogs, ProjectChecks projects)
     {
         _store = store;
         _locks = locks;
         _audit = audit;
+        _projects = projects;
         Prompts = prompts;
         Dialogs = dialogs;
     }

@@ -30,8 +30,6 @@ public sealed class GitHubClient : IRepoSource
         return Environment.GetEnvironmentVariable(TokenEnv)?.Trim() ?? "";
     }
 
-    public static GitHubClient? FromSettings() => ConfiguredToken() is { Length: > 0 } t ? new GitHubClient(t) : null;
-
     private static HttpClient CreateHttp()
     {
         var h = new SocketsHttpHandler

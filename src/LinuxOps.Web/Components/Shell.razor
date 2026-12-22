@@ -43,6 +43,7 @@
             case "actions" when S.Can(Perm.Actions): <ActionsTab S="S" />; break;
             case "fleet" when S.Can(Perm.FleetView): <FleetTab S="S" />; break;
             case "reports" when S.Can(Perm.Reports): <ReportsTab S="S" />; break;
+            case "projects" when S.Can(Perm.Projects): <ProjectsTab S="S" />; break;
             case "settings": <SettingsTab S="S" />; break;
         }
         @* Сеансы (терминалы, RDP, PowerShell, Files с открытой правкой, просмотр и проигрывание в History) живут при смене вкладки: однажды открытая
@@ -94,7 +95,7 @@
     {
         ("inventory", "Inventory"), ("actions", "Actions"), ("fleet", "Vulnerabilities"), ("ssh", "SSH Files"),
         ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("history", "History"),
-        ("reports", "Reports")
+        ("reports", "Reports"), ("projects", "Projects")
     };
 
     private IEnumerable<(string Key, string Text)> VisibleTabs =>
@@ -103,6 +104,7 @@
             "actions" => S.Can(Perm.Actions),
             "history" => S.Can(Perm.History),
             "reports" => S.Can(Perm.Reports),
+            "projects" => S.Can(Perm.Projects),
             // браузер к хостам не привязан: вкладка есть и без «Видеть хосты»
             "browser" => S.Can(Perm.Browser),
             _ => S.Can(Perm.HostsView) && t.Key switch

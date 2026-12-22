@@ -1,0 +1,97 @@
+@* ⚙ → «Проекты» (0.7.43): общие токены GitHub и GitLab для вкладки Projects. Сохранённые токены в браузер не отдаются. *@
+
+<div class="muted small" style="margin-bottom:10px">Токены общие: по ним вкладку Projects видят все, у кого есть право «Вкладка Projects» (⚙ → «Права»). Программа только читает файлы зависимостей основной ветки. Хранятся зашифрованными.</div>
+
+<div class="section-title">Проекты (GitHub)</div>
+<div class="form-grid">
+    <label for="gh-token">Токен</label>
+    <div>
+        <input id="gh-token" class="input" type="password" @bind="_ghToken" @bind:event="oninput" autocomplete="new-password" placeholder="@(_st.GitHub ? "задан — введите новый, чтобы заменить" : "не задан")" style="width:360px" />
+        <div class="muted small">GitHub → Settings → Developer settings → Fine-grained tokens: Contents и Metadata — Read-only.</div>
+    </div>
+</div>
+<div class="wrap" style="margin:10px 0 20px">
+    <button class="btn primary" @onclick="SaveGitHub" disabled="@(_ghToken.Trim().Length == 0)">Сохранить</button>
+    <button class="btn" style="margin-left:6px" @onclick="() => Probe(true)" disabled="@_busy">Проверить доступ</button>
+    @if (_st.GitHub) { <button class="btn" style="margin-left:6px" @onclick="ForgetGitHub">Забыть токен</button> }
+    <span class="muted small" style="margin-left:8px">@_ghMsg</span>
+</div>
+
+<div class="section-title">Проекты (GitLab)</div>
+<div class="form-grid">
+    <label for="gl-url">Адрес</label>
+    <div>
+        <input id="gl-url" class="input" @bind="_url" autocomplete="off" placeholder="https://git.example.ru" style="width:360px" />
+        <div class="muted small">Свой сервер или https://gitlab.com. Если сервер внутренний, а в «Выход в интернет» задан прокси — добавьте его имя в «Кроме».</div>
+    </div>
+    <label for="gl-token">Токен</label>
+    <div>
+        <input id="gl-token" class="input" type="password" @bind="_glToken" autocomplete="new-password" placeholder="@(_st.GitLab ? "задан — введите новый, чтобы заменить" : "не задан")" style="width:360px" />
+        <div class="muted small">GitLab → Edit profile → Access tokens, право read_api. На своём сервере видны все проекты, доступные владельцу токена, на gitlab.com — где он участник. Для закрытых — роль не ниже Reporter.</div>
+    </div>
+    <label></label>
+    <label class="check"><input type="checkbox" @bind="_anyCert" /> Не проверять сертификат (самоподписанный)</label>
+</div>
+<div class="wrap" style="margin-top:10px">
+    <button class="btn primary" @onclick="SaveGitLab">Сохранить</button>
+    <button class="btn" style="margin-left:6px" @onclick="() => Probe(false)" disabled="@_busy">Проверить доступ</button>
+    @if (_st.GitLabUrl.Length > 0) { <button class="btn" style="margin-left:6px" @onclick="ForgetGitLab">Забыть</button> }
+    <span class="muted small" style="margin-left:8px">@_glMsg</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    private (bool GitHub, string GitLabUrl, bool GitLab, bool IgnoreCert) _st;
+    private string _ghToken = "", _ghMsg = "", _url = "", _glToken = "", _glMsg = "";
+    private bool _anyCert, _busy;
+
+    protected override void OnInitialized() => Reload();
+
+    private void Reload()
+    {
+        _st = S.RepoAccessState;
+        _url = _st.GitLabUrl;
+        _anyCert = _st.IgnoreCert;
+    }
+
+    private void SaveGitHub()
+    {
+        _ghMsg = S.SaveGitHub(_ghToken);
+        _ghToken = "";
+        _st = S.RepoAccessState;
+    }
+
+    private async Task ForgetGitHub()
+    {
+        if (!await S.Dialogs.Confirm("Удалить токен GitHub? Проекты GitHub перестанут проверяться у всех.", "Проекты")) return;
+        _ghMsg = S.SaveGitHub("");
+        _st = S.RepoAccessState;
+    }
+
+    private void SaveGitLab()
+    {
+        _glMsg = S.SaveGitLab(_url, _glToken, _anyCert);
+        if (_glMsg != "Сохранено.") return;
+        _glToken = "";
+        Reload();
+    }
+
+    private async Task ForgetGitLab()
+    {
+        if (!await S.Dialogs.Confirm("Удалить адрес и токен GitLab? Проекты GitLab перестанут проверяться у всех.", "Проекты")) return;
+        _glMsg = S.ForgetGitLab();
+        Reload();
+    }
+
+    private async Task Probe(bool github)
+    {
+        _busy = true;
+        if (github) _ghMsg = "Проверяю…"; else _glMsg = "Проверяю…";
+        try
+        {
+            if (github) _ghMsg = await S.ProbeGitHub(_ghToken);
+            else _glMsg = await S.ProbeGitLab(_url, _glToken, _anyCert);
+        }
+        finally { _busy = false; }
+    }
+}

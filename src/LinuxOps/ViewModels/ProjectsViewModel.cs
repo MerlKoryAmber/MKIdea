@@ -128,34 +128,18 @@ public partial class ProjectsViewModel : ObservableObject
     private async Task Add()
     {
         var owner = OwnerWin();
-        var sources = RepoSources.Configured();
+        var sources = RepoAccess.FromSettings().Configured();
         if (sources.Count == 0)
         {
             AppDialog.Info(owner, RepoSources.NoneConfigured, "Проекты");
             return;
         }
-        var repos = new List<RepoInfo>();
-        var problems = new List<string>();
+        List<RepoInfo> repos;
+        List<string> problems;
         Busy = true;
         _cts = new CancellationTokenSource();
         Status = $"Список репозиториев {string.Join(" и ", sources.Select(s => s.Name))}…";
-        try
-        {
-            var token = _cts.Token;
-            // отказ одного источника не мешает добавить проекты из другого
-            var lists = await Task.WhenAll(sources.Select(async s =>
-            {
-                try { return (s.Name, List: await s.ListRepos(token), Error: ""); }
-                catch (Exception ex) when (ex is RepoException or HttpRequestException || ex is TaskCanceledException && !token.IsCancellationRequested)
-                { return (s.Name, List: (Repos: new List<RepoInfo>(), Truncated: false), Error: RepoSources.Why(ex, s.Name)); }
-            }));
-            foreach (var (name, list, error) in lists)
-            {
-                repos.AddRange(list.Repos);
-                if (error.Length > 0) problems.Add(error);
-                if (list.Truncated) problems.Add($"{name}: проектов слишком много, показаны {list.Repos.Count}.");
-            }
-        }
+        try { (repos, problems) = await RepoSources.ListAll(sources, _cts.Token); }
         catch (OperationCanceledException) { return; }
         finally { Busy = false; Status = ""; _cts.Dispose(); _cts = null; }
         if (repos.Count == 0)
@@ -236,7 +220,8 @@ public partial class ProjectsViewModel : ObservableObject
     {
         var owner = OwnerWin();
         // ни один проект прочитать нельзя по одной и той же причине — одно сообщение вместо списка отказов
-        var missing = rows.Select(r => RepoSources.Missing(r.Config)).Distinct().ToList();
+        var access = RepoAccess.FromSettings();
+        var missing = rows.Select(r => access.Missing(r.Config)).Distinct().ToList();
         if (missing is [{ } why])
         {
             AppDialog.Info(owner, why, "Проекты");
@@ -259,7 +244,7 @@ public partial class ProjectsViewModel : ObservableObject
                 try
                 {
                     var token = _cts.Token;
-                    var report = await Task.Run(() => ProjectCheck.Run(row.Config, hosts,
+                    var report = await Task.Run(() => ProjectCheck.Run(row.Config, access, hosts,
                         m => Application.Current.Dispatcher.BeginInvoke(() => { Status = prefix + m; row.Progress = m; }), token), token);
                     ProjectReportStore.Save(report);
                     row.Report = report;

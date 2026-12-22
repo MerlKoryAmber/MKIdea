@@ -1,0 +1,347 @@
+@* Вкладка Projects (0.7.43, право «Вкладка Projects»): проекты GitHub и GitLab по общим токенам — уязвимости и что обновить.
+   Проверка идёт на сервере в общей очереди (ProjectChecks); отчёт общий, хранится в базе. *@
+@using LinuxOps.Services.Projects
+@implements IDisposable
+@inject ProjectChecks Checks
+
+<div class="page single">
+    <section class="surface">
+        <div class="surface-header">
+            <div class="row">
+                <div class="grow">
+                    <div class="section-title">Проекты</div>
+                    <div class="muted small" style="margin-top:2px">Репозитории GitHub и GitLab: уязвимости зависимостей и что обновить. @Checks.Status</div>
+                </div>
+                <button class="btn sm primary" @onclick="OpenPick" disabled="@_finding">@(_finding ? "Ищу проекты…" : "+ Проект")</button>
+                <button class="btn sm" style="margin-left:6px" @onclick="() => S.CheckProjects(_list.Select(p => p.Config))" disabled="@(_list.Count == 0)">Проверить все</button>
+                <button class="btn sm" style="margin-left:6px" @onclick="S.CancelProjects" disabled="@(!Checks.Busy)">Стоп</button>
+            </div>
+            @if (_error.Length > 0) { <div class="error small" style="margin-top:6px">@_error</div> }
+        </div>
+        <div class="fleet projects">
+            <div class="scroll fleet-hosts">
+                <table class="grid fleet-list">
+                    <thead><tr><th>Проект</th><th style="width:150px">Состояние</th><th style="width:84px">Проверено</th></tr></thead>
+                    <tbody>
+                        @foreach (var p in _list)
+                        {
+                            var (sev, text) = StateOf(p);
+                            <tr @key="p.Key" class="@(p.Key == _sel?.Key ? "selected" : "")" @onclick="() => Select(p)">
+                                <td title="@($"{p.Config.Repo} · {p.Config.SourceName}")"><div class="ell strong">@p.Config.Repo</div><div class="ell muted small">@p.Config.SourceName</div></td>
+                                <td title="@text"><span class="sbadge @sev">@text</span></td>
+                                <td title="@(p.CheckedBy.Length > 0 ? "запустил " + p.CheckedBy : "")">@(p.Report?.CheckedAt.ToString("dd.MM HH:mm") ?? "—")</td>
+                            </tr>
+                        }
+                        @if (_list.Count == 0) { <tr><td colspan="3" class="muted" style="white-space:normal">Проектов нет. «+ Проект» покажет репозитории, доступные общим токенам.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+            <div class="fleet-detail">
+                @if (_sel is { } s)
+                {
+                    <div class="row">
+                        <div class="section-title grow ell" title="@s.Config.Repo">@s.Config.Repo <span class="muted small">@s.Config.SourceName</span></div>
+                        <button class="btn sm primary" @onclick="() => S.CheckProjects([s.Config])" disabled="@(Checks.Progress(s.Key).Length > 0)">Проверить</button>
+                        <button class="btn sm" style="margin-left:6px" @onclick="() => OpenDeploys(s)" title="Где проект развёрнут: хост и контейнер или папка — чтобы сверить, что стоит на самом деле">Развёртывания…</button>
+                        <button class="btn sm" style="margin-left:6px" @onclick="() => Remove(s)">Убрать</button>
+                    </div>
+                    @if (Checks.Error(s.Key) is { Length: > 0 } err) { <div class="error small" style="margin-top:4px">Последняя проверка не удалась: @err</div> }
+                    @if (s.Report is { } r)
+                    {
+                        <div class="muted small" style="margin-top:4px">@r.SourceText · запустил @s.CheckedBy</div>
+                        <div class="small strong" style="margin-top:4px">@r.Summary</div>
+                        @if (r.Problems.Count > 0) { <div class="error small" style="margin-top:4px">@r.ProblemsText</div> }
+                    }
+                    else { <div class="muted small" style="margin-top:4px">Ещё не проверялся — «Проверить».</div> }
+                    <div class="muted small" style="margin-top:4px">@(s.Config.Deploys.Count == 0
+                        ? "Развёртывания не указаны — проверяются только файлы репозитория."
+                        : "Развёртывания: " + string.Join("; ", s.Config.Deploys.Select(d => d.Display)))</div>
+                    @if (s.Report is { } rep)
+                    {
+                        var attention = rep.Items.Where(Attention).ToList();
+                        var rows = _all ? rep.Items : attention;
+                        <div class="fleet-modes">
+                            <button class="@(_all ? "" : "on")" @onclick="() => _all = false">Требуют внимания (@attention.Count)</button>
+                            <button class="@(_all ? "on" : "")" @onclick="() => _all = true">Все (@rep.Items.Count)</button>
+                        </div>
+                        <div class="scroll" style="flex:1;min-height:0;margin-top:8px">
+                            <table class="grid fleet-items">
+                                <thead><tr><th>Пакет</th><th>Версия</th><th style="width:100%">Состояние</th><th>Последняя</th></tr></thead>
+                                <tbody>
+                                    @foreach (var i in rows.Take(MaxRows))
+                                    {
+                                        <tr class="@(ReferenceEquals(i, _open) ? "selected" : "")" title="Подробности" @onclick="() => _open = ReferenceEquals(i, _open) ? null : i">
+                                            <td title="@i.SubText"><div class="ell fleet-product strong">@i.NameText</div><div class="ell fleet-product muted small">@i.SubText</div></td>
+                                            <td class="ell">@i.VersionText</td>
+                                            <td class="fleet-cve">
+                                                @if (i.StateText.Length > 0) { <span class="sbadge @Sev(i.Severity)">@i.StateText</span> }
+                                                @foreach (var v in i.Vulns.Take(8)) { <span class="fleet-cve-id">@(v.Cve.Length > 0 ? v.Cve : v.Id)</span> }
+                                                @if (i.Vulns.Count > 8) { <span class="muted small">и ещё @(i.Vulns.Count - 8)</span> }
+                                            </td>
+                                            <td class="ell">@i.LatestText</td>
+                                        </tr>
+                                        @if (ReferenceEquals(i, _open))
+                                        {
+                                            <tr class="fleet-edit"><td colspan="4"><div class="project-details">@i.Details</div></td></tr>
+                                        }
+                                    }
+                                    @if (rows.Count == 0) { <tr><td colspan="4" class="muted">@(rep.Items.Count == 0 ? rep.Summary : "Требующих внимания нет.")</td></tr> }
+                                    @if (rows.Count > MaxRows) { <tr><td colspan="4" class="muted">Показаны первые @MaxRows из @rows.Count — самые важные сверху.</td></tr> }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+                else { <div class="muted small">Выберите проект.</div> }
+            </div>
+        </div>
+    </section>
+</div>
+
+@if (_pick is { } repos)
+{
+    var shown = Shown(repos);
+    <div class="overlay">
+        <div class="window wide">
+            <div class="window-title">Добавить проекты</div>
+            <div class="window-body">
+                <div class="strong">Репозитории, к которым есть доступ: @repos.Count</div>
+                <div class="muted small" style="margin:2px 0 8px">Отмеченные добавятся для всех и сразу проверятся. В репозиториях ничего не меняется.</div>
+                @if (_pickProblems.Count > 0) { <div class="error small" style="margin-bottom:8px;white-space:pre-line">@string.Join("\n", _pickProblems)</div> }
+                <input class="input" type="search" placeholder="Найти проект" aria-label="Найти проект" @bind="_filter" @bind:event="oninput" style="width:100%;margin-bottom:8px" />
+                <div class="scroll project-pick">
+                    @foreach (var r in shown.Take(MaxPick))
+                    {
+                        var added = _have.Contains(r.Key);
+                        <label class="check" @key="r.Key">
+                            <input type="checkbox" checked="@(added || _marked.Contains(r.Key))" disabled="@added" @onchange="e => Mark(r, (bool)e.Value!)" />
+                            <span class="strong">@r.FullName</span>
+                            <span class="muted small">@r.SourceName · @(r.Private ? "закрытый" : "открытый")@(r.Language.Length > 0 ? " · " + r.Language : "")@(added ? " · уже добавлен" : "")</span>
+                        </label>
+                    }
+                    @if (shown.Count == 0) { <div class="muted">Ничего не найдено.</div> }
+                    @if (shown.Count > MaxPick) { <div class="muted small">Показаны первые @MaxPick из @shown.Count — уточните поиск.</div> }
+                </div>
+            </div>
+            <div class="window-buttons">
+                <button class="btn" title="Все найденные, с учётом поиска" @onclick="() => { foreach (var r in shown) Mark(r, true); }">Отметить все (@shown.Count(r => !_have.Contains(r.Key)))</button>
+                <div class="grow"></div>
+                <button class="btn" style="width:100px" @onclick="() => _pick = null">Отмена</button>
+                <button class="btn primary" style="width:140px" @onclick="AddPicked" disabled="@(_marked.Count == 0)">Добавить (@_marked.Count)</button>
+            </div>
+        </div>
+    </div>
+}
+
+@if (_dep is { } dp)
+{
+    var hosts = S.ProjectHosts;
+    <div class="overlay">
+        <div class="window wide">
+            <div class="window-title">Развёртывания: @dp.Config.Repo</div>
+            <div class="window-body scroll">
+                <div class="muted small" style="margin-bottom:8px">Где проект работает. По SSH читается, что установлено на самом деле: pip list (Python), *.deps.json (.NET), node_modules (Node). На хосте ничего не ставится и не меняется.</div>
+                @foreach (var d in _deploys)
+                {
+                    <div class="row" style="margin-bottom:4px"><div class="grow ell">@d.Display</div><button class="btn sm" @onclick="() => _deploys.Remove(d)">Убрать</button></div>
+                }
+                @if (_deploys.Count == 0) { <div class="muted">Пока не указаны.</div> }
+                <div class="section-title" style="margin:14px 0 6px">Добавить</div>
+                <div class="form-grid">
+                    <label for="dep-host">Хост</label>
+                    <select id="dep-host" class="input" value="@_dHost" @onchange="e => { _dHost = (string)e.Value!; _containers = null; }">
+                        <option value="">— выберите —</option>
+                        @foreach (var h in hosts) { <option value="@h.Id">@h.Config.Title</option> }
+                    </select>
+                    <label for="dep-kind">Что</label>
+                    <select id="dep-kind" class="input" @bind="_dKind"><option value="container">Контейнер</option><option value="path">Папка приложения</option></select>
+                    <label for="dep-target">@(_dKind == "path" ? "Путь" : "Имя")</label>
+                    <div class="row">
+                        <input id="dep-target" class="input grow" style="min-width:0" @bind="_dTarget" @bind:event="oninput" autocomplete="off" placeholder="@(_dKind == "path" ? "/opt/app" : "имя контейнера")" />
+                        @if (_dKind == "container") { <button class="btn sm" style="margin-left:6px;flex:none" @onclick="LoadContainers" disabled="@(_dBusy || _dHost.Length == 0)">@(_dBusy ? "Читаю…" : "Контейнеры хоста")</button> }
+                    </div>
+                </div>
+                @if (hosts.Count == 0) { <div class="muted small" style="margin-top:6px">Нет хостов Linux, где у вас есть право «Опрос и Dry-run».</div> }
+                @if (_dKind == "container" && _containers is { } list)
+                {
+                    <div class="wrap" style="margin-top:8px;gap:6px">
+                        @foreach (var (name, image) in list) { <button class="btn sm" title="@image" @onclick="() => _dTarget = name">@name</button> }
+                        @if (list.Count == 0) { <span class="muted small">На хосте нет запущенных контейнеров.</span> }
+                    </div>
+                }
+                <button class="btn" style="margin-top:10px" @onclick="() => AddDeploy()">Добавить в список</button>
+                @if (_dError.Length > 0) { <div class="error small" style="margin-top:6px">@_dError</div> }
+            </div>
+            <div class="window-buttons">
+                <button class="btn" style="width:100px" @onclick="() => _dep = null">Отмена</button>
+                <button class="btn primary" style="width:120px" @onclick="SaveDeploys">Сохранить</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+
+    private const int MaxRows = 500, MaxPick = 200;
+
+    private List<StoredProject> _list = new();
+    private StoredProject? _sel;
+    private DepItem? _open;
+    private bool _all;
+    private string _error = "";
+    private readonly CancellationTokenSource _closed = new();
+
+    // выбор репозиториев
+    private bool _finding;
+    private List<RepoInfo>? _pick;
+    private List<string> _pickProblems = new();
+    private HashSet<string> _have = new();
+    private readonly HashSet<string> _marked = new();
+    private string _filter = "";
+
+    // развёртывания
+    private StoredProject? _dep;
+    private List<ProjectDeploy> _deploys = new();
+    private List<(string Name, string Image)>? _containers;
+    private string _dHost = "", _dKind = "container", _dTarget = "", _dError = "";
+    private bool _dBusy, _wasBusy;
+    private string _lastRepo = "";
+
+    protected override void OnInitialized()
+    {
+        Checks.Changed += OnChecks;
+        Reload();
+    }
+
+    /// <summary>Ход проверки: шаги — только перерисовка; закончился проект — перечитать отчёты.</summary>
+    private void OnChecks() => _ = InvokeAsync(() =>
+    {
+        var repo = Checks.Status.Split(':')[0];
+        if (repo != _lastRepo || Checks.Busy != _wasBusy) Reload();
+        _lastRepo = repo;
+        _wasBusy = Checks.Busy;
+        StateHasChanged();
+    });
+
+    private void Reload()
+    {
+        _list = S.LoadProjects();
+        var was = _sel;
+        _sel = _list.FirstOrDefault(p => p.Key == was?.Key) ?? _list.FirstOrDefault();
+        if (_sel?.Report?.CheckedAt != was?.Report?.CheckedAt) _open = null;
+        else if (_open is { } o) _open = _sel?.Report?.Items.FirstOrDefault(i => (i.Eco, i.Name, i.Version, i.Where) == (o.Eco, o.Name, o.Version, o.Where));
+    }
+
+    private void Select(StoredProject p) { _sel = p; _open = null; }
+
+    private static bool Attention(DepItem i) => i.Severity is "bad" or "warn" || i.Version.Length == 0 && i.Eco != "Docker" && !i.FromHost;
+
+    private static string Sev(string s) => s switch { "bad" => "sev-bad", "warn" => "sev-warn", "ok" => "sev-ok", _ => "sev-none" };
+
+    private (string Sev, string Text) StateOf(StoredProject p)
+    {
+        if (Checks.Progress(p.Key) is { Length: > 0 } step) return ("sev-none", step);
+        if (Checks.Error(p.Key).Length > 0) return ("sev-warn", "не проверен");
+        return p.Report switch
+        {
+            null => ("sev-none", "не проверялся"),
+            { SeriousPackages: > 0 } r => ("sev-bad", $"серьёзно: {r.SeriousPackages}"),
+            { BadImages: > 0 } r => ("sev-bad", $"образы без поддержки: {r.BadImages}"),
+            { VulnPackages: > 0 } r => ("sev-warn", $"уязвимы: {r.VulnPackages}"),
+            { Items.Count: 0 } => ("sev-none", "зависимостей нет"),
+            _ => ("sev-ok", "уязвимостей нет")
+        };
+    }
+
+    private async Task Remove(StoredProject p)
+    {
+        if (!await S.Dialogs.Confirm($"Убрать {p.Config.Repo} из Projects у всех? В репозитории ничего не меняется.", "Проекты")) return;
+        S.RemoveProject(p.Config);
+        Reload();
+    }
+
+    // ---------- выбор репозиториев ----------
+
+    private async Task OpenPick()
+    {
+        _finding = true;
+        _error = "";
+        try
+        {
+            var (repos, problems) = await S.FindRepos(_closed.Token);
+            if (repos.Count == 0) { _error = problems.Count > 0 ? string.Join(" ", problems) : "Репозиториев, доступных по этим токенам, нет."; return; }
+            _pickProblems = problems;
+            _have = S.LoadProjects().Select(p => p.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _marked.Clear();
+            _filter = "";
+            _pick = repos.OrderBy(r => r.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (OperationCanceledException) { /* ушли с вкладки */ }
+        finally { _finding = false; }
+    }
+
+    private List<RepoInfo> Shown(List<RepoInfo> repos) => _filter.Trim() is { Length: > 0 } f
+        ? repos.Where(r => $"{r.FullName} {r.SourceName}".Contains(f, StringComparison.OrdinalIgnoreCase)).ToList() : repos;
+
+    private void Mark(RepoInfo r, bool on)
+    {
+        if (on && !_have.Contains(r.Key)) _marked.Add(r.Key); else _marked.Remove(r.Key);
+    }
+
+    private void AddPicked()
+    {
+        var chosen = _pick!.Where(r => _marked.Contains(r.Key)).ToList();
+        _pick = null;
+        S.AddProjects(chosen);
+        Reload();
+        _sel = _list.FirstOrDefault(p => p.Key == chosen[0].Key) ?? _sel;
+    }
+
+    // ---------- развёртывания ----------
+
+    private void OpenDeploys(StoredProject p)
+    {
+        _deploys = p.Config.Deploys.ToList();
+        _containers = null;
+        _dHost = _dTarget = _dError = "";
+        _dKind = "container";
+        _dep = p;
+    }
+
+    private async Task LoadContainers()
+    {
+        if (S.ProjectHosts.FirstOrDefault(h => h.Id == _dHost) is not { } host) return;
+        _dBusy = true;
+        _dError = "";
+        try { _containers = await S.ProjectContainers(host); }
+        catch (Exception ex) { _dError = $"{host.Config.Title}: {ex.Message}"; }
+        finally { _dBusy = false; }
+    }
+
+    private bool AddDeploy()
+    {
+        var host = S.ProjectHosts.FirstOrDefault(h => h.Id == _dHost);
+        var d = new ProjectDeploy { Host = host?.Config.Title ?? "", Kind = _dKind, Target = _dTarget.Trim() };
+        _dError = WebSession.DeployError(d) ?? "";
+        if (_dError.Length > 0) return false;
+        if (_deploys.All(x => x.Display != d.Display)) _deploys.Add(d);
+        _dTarget = "";
+        return true;
+    }
+
+    private void SaveDeploys()
+    {
+        // введено, но не добавлено в список — добавить, а не потерять молча
+        if (_dTarget.Trim().Length > 0 && !AddDeploy()) return;
+        if (S.SetProjectDeploys(_dep!.Config, _deploys) is { } err) { _dError = err; return; }
+        _dep = null;
+        Reload();
+    }
+
+    public void Dispose()
+    {
+        Checks.Changed -= OnChecks;
+        _closed.Cancel();
+    }
+}

@@ -59,42 +59,85 @@ public static class RepoSources
         return i < 0 ? server : server[(i + 3)..];
     }
 
-    /// <summary>Источники, для которых в настройках есть всё нужное.</summary>
-    public static List<IRepoSource> Configured()
-    {
-        var list = new List<IRepoSource>();
-        if (GitHubClient.FromSettings() is { } gh) list.Add(gh);
-        if (GitLabClient.FromSettings() is { } gl) list.Add(gl);
-        return list;
-    }
-
-    /// <summary>Почему проект сейчас нельзя прочитать; null — можно.</summary>
-    public static string? Missing(ProjectConfig p)
-    {
-        if (!IsGitLab(p.Source))
-            return GitHubClient.ConfiguredToken().Length > 0 ? null : "Не задан токен GitHub: ⚙ Настройки → «Проекты (GitHub)».";
-        if (GitLabClient.FromSettings() is not { } gl)
-            return "Не заданы адрес и токен GitLab: ⚙ Настройки → «Проекты (GitLab)».";
-        return string.Equals(gl.Server, p.Server, StringComparison.OrdinalIgnoreCase) ? null
-            : $"Проект с сервера {p.Server}, а в ⚙ Настройках указан {gl.Server}.";
-    }
-
     /// <summary>Причина отказа для показа: понятный текст источника или «не ответил» с объяснением.</summary>
     public static string Why(Exception ex, string name)
     {
         if (ex is RepoException or InvalidOperationException) return ex.Message;
         if (ex is HttpRequestException { InnerException: System.Security.Authentication.AuthenticationException })
-            return $"{name}: сертификат сервера не прошёл проверку. Добавьте корневой сертификат организации в Windows"
+            return $"{name}: сертификат сервера не прошёл проверку. Добавьте корневой сертификат организации в {(OperatingSystem.IsWindows() ? "Windows" : "доверенные на сервере LinuxOps Web")}"
                    + (name == "GitLab" ? " или отметьте «Не проверять сертификат» в ⚙ Настройках." : ".");
         if (ex is TaskCanceledException { InnerException: TimeoutException { InnerException: null } })
             return $"{name}: нет соединения с сервером — проверьте адрес, порт и прокси.";
         return $"{name} не ответил: {CveCheck.FailReason(ex)}";
     }
 
+    /// <summary>Репозитории всех источников. Отказ одного не мешает другому: его причина — в Problems.</summary>
+    public static async Task<(List<RepoInfo> Repos, List<string> Problems)> ListAll(IReadOnlyList<IRepoSource> sources, CancellationToken ct)
+    {
+        var repos = new List<RepoInfo>();
+        var problems = new List<string>();
+        var lists = await Task.WhenAll(sources.Select(async s =>
+        {
+            try { return (s.Name, List: await s.ListRepos(ct), Error: ""); }
+            catch (Exception ex) when (ex is RepoException or HttpRequestException || ex is TaskCanceledException && !ct.IsCancellationRequested)
+            { return (s.Name, List: (Repos: new List<RepoInfo>(), Truncated: false), Error: Why(ex, s.Name)); }
+        }));
+        foreach (var (name, list, error) in lists)
+        {
+            repos.AddRange(list.Repos);
+            if (error.Length > 0) problems.Add(error);
+            if (list.Truncated) problems.Add($"{name}: проектов слишком много, показаны {list.Repos.Count}.");
+        }
+        return (repos, problems);
+    }
+
+    /// <summary>«Проверить доступ»: кто вошёл и сколько репозиториев видно — или причина отказа.</summary>
+    public static async Task<string> Probe(IRepoSource s)
+    {
+        try
+        {
+            var who = await s.WhoAmI(CancellationToken.None);
+            var (repos, truncated) = await s.ListRepos(CancellationToken.None);
+            return $"OK: {who}; доступно проектов: {(truncated ? "больше " : "")}{repos.Count}."
+                   + (s is GitLabClient gl && gl.Server.StartsWith("http://", StringComparison.Ordinal) ? " Внимание: http — токен идёт по сети открытым текстом." : "");
+        }
+        catch (Exception ex) when (ex is RepoException or HttpRequestException or TaskCanceledException) { return Why(ex, s.Name); }
+    }
+}
+
+/// <summary>Доступ к источникам: в настольной — из её настроек, в вебе — общий на сервис.</summary>
+public sealed record RepoAccess(string GitHubToken, string GitLabUrl, string GitLabToken, bool GitLabIgnoreCert)
+{
+    // токены не попадают в журналы вместе с записью целиком
+    public override string ToString() => $"GitHub: {(GitHubToken.Length > 0 ? "задан" : "нет")}, GitLab: {GitLabUrl}";
+
+    private GitHubClient? Hub => GitHubToken.Length > 0 ? new GitHubClient(GitHubToken) : null;
+    private GitLabClient? Lab => GitLabUrl.Length > 0 && GitLabToken.Length > 0 ? new GitLabClient(GitLabUrl, GitLabToken, GitLabIgnoreCert) : null;
+
+    /// <summary>Источники, для которых задано всё нужное.</summary>
+    public List<IRepoSource> Configured() => new IRepoSource?[] { Hub, Lab }.OfType<IRepoSource>().ToList();
+
+    /// <summary>Почему проект сейчас нельзя прочитать; null — можно.</summary>
+    public string? Missing(ProjectConfig p)
+    {
+        if (!RepoSources.IsGitLab(p.Source))
+            return Hub is not null ? null : "Не задан токен GitHub: ⚙ Настройки → «Проекты (GitHub)».";
+        if (Lab is null) return "Не заданы адрес и токен GitLab: ⚙ Настройки → «Проекты (GitLab)».";
+        return string.Equals(GitLabUrl, p.Server, StringComparison.OrdinalIgnoreCase) ? null
+            : $"Проект с сервера {p.Server}, а в ⚙ Настройках указан {GitLabUrl}.";
+    }
+
     /// <summary>Источник для проекта; не настроен — InvalidOperationException с объяснением.</summary>
-    public static IRepoSource For(ProjectConfig p)
+    public IRepoSource For(ProjectConfig p)
     {
         if (Missing(p) is { } why) throw new InvalidOperationException(why);
-        return IsGitLab(p.Source) ? GitLabClient.FromSettings()! : GitHubClient.FromSettings()!;
+        return RepoSources.IsGitLab(p.Source) ? Lab! : Hub!;
+    }
+
+    /// <summary>Настольная: ⚙ Настройки (DPAPI), для GitHub — ещё переменная окружения.</summary>
+    public static RepoAccess FromSettings()
+    {
+        var (url, token, ignoreCert) = DefaultsStore.GitLab;
+        return new RepoAccess(GitHubClient.ConfiguredToken(), url, token, ignoreCert);
     }
 }

@@ -29,6 +29,7 @@ builder.Services.AddSingleton<WebStore>();
 builder.Services.AddSingleton<BrandLogo>();
 builder.Services.AddSingleton<AuditLog>();
 builder.Services.AddSingleton<HostLocks>();
+builder.Services.AddSingleton<ProjectChecks>();
 builder.Services.AddSingleton<MkMfa>();
 builder.Services.AddSingleton<PsConsole>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Api.ApiJobs>();

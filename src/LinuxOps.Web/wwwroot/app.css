@@ -283,6 +283,12 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 .fleet-why { font-size: 12px; opacity: .75; line-height: 1.4; }
 .fleet-edit td { background: var(--selected); white-space: normal; }
 .fleet-edit .row { gap: 6px; flex-wrap: wrap; align-items: center; }
+.projects .fleet-list td { vertical-align: top; }
+.projects .fleet-list .sbadge { margin-left: 0; }
+.projects .fleet-cve .sbadge { white-space: normal; }
+.project-details { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 12.5px; }
+.project-pick { max-height: min(420px, 50vh); }
+.project-pick .check { display: block; padding: 3px 0; }
 .fleet-edit input[type=text] { flex: 1; min-width: 220px; }
 @media (max-width: 1100px) {
     .fleet { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, 38%) minmax(0, 1fr); }

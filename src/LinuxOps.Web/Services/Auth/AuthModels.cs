@@ -15,6 +15,7 @@ public static class Perm
     public const string Actions = "actions.view";     // вкладка Actions: каталог, план, запуск (запуск ещё ограничивают RunCheck/RunApply)
     public const string History = "history.view";     // вкладка History: запуски по своим хостам
     public const string Reports = "reports.view";     // вкладка Reports: сводки по своим хостам
+    public const string Projects = "projects.view";   // вкладка Projects: проекты GitHub/GitLab по общим токенам
     public const string HostsEdit = "hosts.edit";     // Inventory: хосты, папки, секреты (полный — только админ)
     public const string InvHosts = "inv.hosts";       // Inventory в папке: создавать и править хосты, задавать учётку
     public const string InvFolders = "inv.folders";   // Inventory в папке: подпапки — создать, переименовать, удалить
@@ -43,6 +44,7 @@ public static class Perm
         (Actions, "Вкладка Actions: каталог, план, запуск"),
         (History, "Вкладка History: запуски по своим хостам"),
         (Reports, "Вкладка Reports: сводки по своим хостам"),
+        (Projects, "Вкладка Projects: все проекты GitHub и GitLab, их уязвимости и развёртывания (только назначение на «всё»)"),
         (HostsEdit, "Inventory: хосты, папки, пароли и ключи (только встроенная «Админ»)"),
         (InvHosts, "Inventory: хосты (в папке — создавать и править, задавать учётку)"),
         (InvFolders, "Inventory: папки (подпапки — создать, переименовать, удалить)"),
@@ -62,7 +64,7 @@ public static class Perm
     };
 
     /// <summary>Действуют только из назначения на «всё»: у них нет объекта.</summary>
-    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose };
+    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Projects };
 
     /// <summary>В своих ролях не выдаются.</summary>
     /// Inventory полный и vCenter — только админы (владелец, 22.11.2026).
@@ -77,7 +79,7 @@ public static class Perm
     public static string Short(string id) => id switch
     {
         HostsView => "просмотр", FleetView => "уязвимости", FleetAccept => "уязвимости: не касается",RunCheck => "Dry-run", RunApply => "Применить", ApiUpdate => "API: обновления",
-        Actions => "Actions", History => "History", Reports => "Reports", HostsEdit => "Inventory",
+        Actions => "Actions", History => "History", Reports => "Reports", Projects => "Projects", HostsEdit => "Inventory",
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
         FilesRead => "файлы: чтение", FilesWrite => "файлы: запись", NetConfig => "конфиги устройств",

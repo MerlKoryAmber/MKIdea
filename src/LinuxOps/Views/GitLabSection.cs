@@ -64,15 +64,7 @@ internal sealed class GitLabSection
             if (token.Length == 0) { _result.Text = "Введите токен."; return; }
             probe.IsEnabled = false;
             _result.Text = "Проверяю…";
-            try
-            {
-                var gl = new GitLabClient(server, token, _ignoreCert.IsChecked == true);
-                var who = await gl.WhoAmI(CancellationToken.None);
-                var (repos, truncated) = await gl.ListRepos(CancellationToken.None);
-                _result.Text = $"OK: {who}; доступно проектов: {(truncated ? "больше " : "")}{repos.Count}."
-                               + (server.StartsWith("http://", StringComparison.Ordinal) ? " Внимание: http — токен идёт по сети открытым текстом." : "");
-            }
-            catch (Exception ex) { _result.Text = RepoSources.Why(ex, "GitLab"); }
+            try { _result.Text = await RepoSources.Probe(new GitLabClient(server, token, _ignoreCert.IsChecked == true)); }
             finally { probe.IsEnabled = true; }
         };
         ShowState();
