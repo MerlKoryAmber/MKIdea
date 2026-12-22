@@ -288,7 +288,7 @@ public static partial class ProjectCheck
     {
         var want = items.Where(i => i.Direct && i.Version.Length > 0 && i.Eco is "NuGet" or "PyPI" or "npm")
             .GroupBy(i => Key(i.Eco, i.Name)).ToList();
-        var failed = 0;
+        var failed = new System.Collections.Concurrent.ConcurrentBag<(string Eco, string Error)>();
         using var gate = new SemaphoreSlim(8);
         await Task.WhenAll(want.Select(async g =>
         {
@@ -296,8 +296,8 @@ public static partial class ProjectCheck
             try
             {
                 var i = g.First();
-                var (latest, all) = await LatestOf(i.Eco, i.Name, ctx);
-                if (latest is null) { Interlocked.Increment(ref failed); return; }
+                var (latest, all, error) = await LatestOf(i.Eco, i.Name, ctx);
+                if (latest is null) { failed.Add((i.Eco, error)); return; }
                 foreach (var x in g)
                 {
                     if (latest.Length > 0 && CompareVer(latest, x.Version) > 0) x.Latest = latest;
@@ -312,42 +312,55 @@ public static partial class ProjectCheck
             }
             finally { gate.Release(); }
         }));
-        if (failed > 0) ctx.Errors.Add($"последняя версия не получена для {failed} пакетов (реестр не ответил)");
+        if (FailedText(failed) is { Length: > 0 } text) ctx.Errors.Add(text);
     }
 
-    /// <summary>null — реестр не ответил; "" — пакета нет в реестре или нет стабильных версий.</summary>
-    private static async Task<(string? Latest, List<string>? All)> LatestOf(string eco, string name, CveCheck.Ctx ctx)
+    /// <summary>Какой реестр, по скольким пакетам и почему: «NuGet — 16: HTTP 403 (api.nuget.org)». Причин несколько — по убыванию, до двух на реестр.</summary>
+    internal static string FailedText(IEnumerable<(string Eco, string Error)> failed)
+    {
+        var list = failed.ToList();
+        if (list.Count == 0) return "";
+        var parts = list.GroupBy(f => f.Eco).OrderByDescending(g => g.Count()).Select(g =>
+        {
+            var why = g.GroupBy(f => f.Error.Length > 0 ? f.Error : "нет ответа").OrderByDescending(x => x.Count()).ToList();
+            return $"{g.Key} — {g.Count()}: " + string.Join(", ", why.Take(2).Select(x => x.Key)) + (why.Count > 2 ? " и др." : "");
+        });
+        return $"последняя версия не получена для пакетов: {list.Count} ({string.Join("; ", parts)}) — на поиск уязвимостей не влияет";
+    }
+
+    /// <summary>Latest: null — реестр не ответил (почему — Error); "" — пакета нет в реестре или нет стабильных версий.</summary>
+    private static async Task<(string? Latest, List<string>? All, string Error)> LatestOf(string eco, string name, CveCheck.Ctx ctx)
     {
         switch (eco)
         {
             case "NuGet":
             {
                 var lower = name.ToLowerInvariant();
-                var (body, _) = await CveCheck.Fetch(ctx, "nuget-" + lower, $"https://api.nuget.org/v3-flatcontainer/{Uri.EscapeDataString(lower)}/index.json");
-                if (body is null) return (null, null);
+                var (body, error) = await CveCheck.Fetch(ctx, "nuget-" + lower, $"https://api.nuget.org/v3-flatcontainer/{Uri.EscapeDataString(lower)}/index.json");
+                if (body is null) return (null, null, error);
                 using var doc = JsonDocument.Parse(body);
-                if (!doc.RootElement.TryGetProperty("versions", out var vs)) return ("", null);
+                if (!doc.RootElement.TryGetProperty("versions", out var vs)) return ("", null, "");
                 var stable = vs.EnumerateArray().Select(v => v.GetString() ?? "").Where(v => v.Length > 0 && !v.Contains('-')).ToList();
-                return (stable.Aggregate("", (a, b) => a.Length == 0 || CompareVer(b, a) > 0 ? b : a), stable);
+                return (stable.Aggregate("", (a, b) => a.Length == 0 || CompareVer(b, a) > 0 ? b : a), stable, "");
             }
             case "PyPI":
             {
                 var n = DepParsers.PyNorm(name);
-                var (body, _) = await CveCheck.Fetch(ctx, "pypi-" + n, $"https://pypi.org/pypi/{Uri.EscapeDataString(n)}/json");
-                if (body is null) return (null, null);
+                var (body, error) = await CveCheck.Fetch(ctx, "pypi-" + n, $"https://pypi.org/pypi/{Uri.EscapeDataString(n)}/json");
+                if (body is null) return (null, null, error);
                 using var doc = JsonDocument.Parse(body);
-                return (doc.RootElement.TryGetProperty("info", out var info) ? S(info, "version") : "", null);
+                return (doc.RootElement.TryGetProperty("info", out var info) ? S(info, "version") : "", null, "");
             }
             case "npm":
             {
                 var path = name.StartsWith('@') ? "@" + Uri.EscapeDataString(name[1..]) : Uri.EscapeDataString(name);
-                var (body, _) = await CveCheck.Fetch(ctx, "npm-" + name.Replace('/', '_'), $"https://registry.npmjs.org/{path}/latest");
-                if (body is null) return (null, null);
+                var (body, error) = await CveCheck.Fetch(ctx, "npm-" + name.Replace('/', '_'), $"https://registry.npmjs.org/{path}/latest");
+                if (body is null) return (null, null, error);
                 using var doc = JsonDocument.Parse(body);
-                return (S(doc.RootElement, "version"), null);
+                return (S(doc.RootElement, "version"), null, "");
             }
         }
-        return ("", null);
+        return ("", null, "");
     }
 
     // ---------- образы Docker ----------

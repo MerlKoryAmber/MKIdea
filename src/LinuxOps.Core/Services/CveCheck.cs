@@ -900,13 +900,21 @@ public static partial class CveCheck
         }
     }
 
-    private static string Reason(Exception ex) => ex switch
+    internal static string Reason(Exception ex) => ex switch
     {
+        HttpRequestException p when ProxyRefused().Match(p.Message + " " + p.InnerException?.Message) is { Success: true } m =>
+            m.Groups[1].Value == "407" ? "прокси требует вход (407)" : $"прокси не пропустил запрос ({m.Groups[1].Value}) — разрешён ли на нём этот адрес?",
+        HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } => "адрес не найден (DNS)",
+        HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } t => "ошибка TLS: " + (t.InnerException?.Message ?? t.Message),
+        HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } => "нет соединения (закрыто или не отвечает)",
         HttpRequestException { StatusCode: { } s } => $"HTTP {(int)s}",
         HttpRequestException h => h.InnerException?.Message ?? h.Message,
         TaskCanceledException => "нет ответа за 60 с",
         _ => ex.Message
     };
+
+    [GeneratedRegex(@"proxy tunnel request.*?status code '(\d+)'", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ProxyRefused();
 
     private static string Safe(string key)
     {

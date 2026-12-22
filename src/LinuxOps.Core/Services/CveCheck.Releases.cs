@@ -52,14 +52,20 @@ public static partial class CveCheck
     [System.Text.RegularExpressions.GeneratedRegex(@"-r\d+$")]
     private static partial System.Text.RegularExpressions.Regex AlpineRelease();
 
-    /// <summary>Проверка связи (⚙): короткие запросы к NVD, EPSS и endoflife.date тем же клиентом, что и сверка. Итог — текстом.</summary>
+    /// <summary>Проверка связи (⚙): короткие запросы к базам уязвимостей и реестрам пакетов (вкладка Projects) тем же клиентом, что и сверка. Итог — текстом.</summary>
     public static async Task<string> Probe()
     {
         var targets = new[]
         {
             ("NVD", "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2021-44228"),
             ("EPSS", "https://api.first.org/data/v1/epss?cve=CVE-2021-44228"),
-            ("endoflife.date", "https://endoflife.date/api/nginx.json")
+            ("endoflife.date", "https://endoflife.date/api/nginx.json"),
+            ("Red Hat", "https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2021-44228.json"),
+            ("CISA KEV", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"),
+            ("OSV.dev", "https://api.osv.dev/v1/vulns/GHSA-jfh8-c2jp-5v3q"),
+            ("NuGet", "https://api.nuget.org/v3-flatcontainer/newtonsoft.json/index.json"),
+            ("PyPI", "https://pypi.org/pypi/six/json"),
+            ("npm", "https://registry.npmjs.org/ms/latest")
         };
         var parts = await Task.WhenAll(targets.Select(async t =>
         {
@@ -69,7 +75,7 @@ public static partial class CveCheck
                 var body = await GetText(t.Item2, cts.Token);
                 return IsJson(body) ? $"{t.Item1} — OK" : $"{t.Item1} — ответ не JSON (страница прокси?)";
             }
-            catch (Exception ex) { return $"{t.Item1} — {Reason(ex)}"; }
+            catch (Exception ex) { return $"{t.Item1} — {Reason(ex)} ({new Uri(t.Item2).Host})"; }
         }));
         return string.Join("; ", parts);
     }
