@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>LinuxOps.Web</RootNamespace>
-    <Version>0.7.47</Version>
+    <Version>0.7.48</Version>
     <!-- номера сборки — из Version (менять только её): по AssemblyVersion шапка и ?v= у стилей и скриптов -->
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
@@ -28,6 +28,11 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="System.DirectoryServices.Protocols" Version="8.0.1" />
+  </ItemGroup>
+
+  <!-- вход NTLM в Exchange (вкладка Mail): без этого на Linux нужен пакет gssntlmssp -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Net.Security.UseManagedNtlm" Value="true" />
   </ItemGroup>
 
   <ItemGroup>

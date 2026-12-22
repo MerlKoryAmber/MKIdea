@@ -58,6 +58,7 @@
                     case "terminal": <TerminalTab S="S" Active="@(S.Tab == k)" />; break;
                     case "browser": <BrowserTab S="S" Active="@(S.Tab == k)" />; break;
                     case "powershell": <PowerShellTab S="S" Active="@(S.Tab == k)" />; break;
+                    case "mail": <MailTab S="S" />; break;
                     case "ssh": <FilesTab S="S" Active="@(S.Tab == k)" />; break;
                 }
             </div>
@@ -94,8 +95,8 @@
     private static readonly (string Key, string Text)[] Tabs =
     {
         ("inventory", "Inventory"), ("actions", "Actions"), ("fleet", "Vulnerabilities"), ("ssh", "SSH Files"),
-        ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("history", "History"),
-        ("reports", "Reports"), ("projects", "Projects")
+        ("terminal", "Connections"), ("browser", "Browser"), ("powershell", "PowerShell"), ("projects", "Projects"),
+        ("mail", "Mail"), ("history", "History"), ("reports", "Reports")
     };
 
     private IEnumerable<(string Key, string Text)> VisibleTabs =>
@@ -105,6 +106,7 @@
             "history" => S.Can(Perm.History),
             "reports" => S.Can(Perm.Reports),
             "projects" => S.Can(Perm.Projects),
+            "mail" => S.Can(Perm.MailSearch),
             // браузер к хостам не привязан: вкладка есть и без «Видеть хосты»
             "browser" => S.Can(Perm.Browser),
             _ => S.Can(Perm.HostsView) && t.Key switch
@@ -175,7 +177,7 @@
     private async Task Logout() => await JS.InvokeVoidAsync("lo.logout");
 
     // вкладки, которые не пересоздаются (сеансы в них переживают смену вкладки); порядок — как открывали
-    private static readonly string[] KeepAlive = { "history", "terminal", "browser", "powershell", "ssh" };
+    private static readonly string[] KeepAlive = { "history", "terminal", "browser", "powershell", "ssh", "mail" };
     private readonly List<string> _kept = new();
 
 

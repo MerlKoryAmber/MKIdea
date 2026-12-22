@@ -1,0 +1,195 @@
+@* Вкладка Mail (0.7.48): поиск писем Exchange. Права: искать (вкладка), читать (текст и вложения), удалять. Код — MailTab.razor.cs. *@
+@using LinuxOps.Services.Mail
+
+<div class="page mail">
+    <section class="surface mail-form">
+        <div class="surface-header">
+            <div class="section-title">Поиск писем</div>
+            <div class="muted small ell" title="@S.MailConnection">@S.MailConnection</div>
+        </div>
+        <div class="scroll mail-fields" @onkeydown="OnKey">
+            <label for="mq-query">Запрос</label>
+            <select id="mq-query" class="input" value="@_queryName" @onchange="e => Apply((string)e.Value!)">
+                <option value=""></option>
+                @foreach (var q in _queries) { <option value="@q.Name">@q.Title</option> }
+            </select>
+            <div class="row" style="gap:6px">
+                <button class="btn sm" @onclick="() => _saveAs = _queryName.Length > 0 && !IsPreset(_queryName) ? _queryName : string.Empty">Сохранить запрос…</button>
+                <button class="btn sm" @onclick="RemoveQuery" disabled="@(_queryName.Length == 0 || IsPreset(_queryName))">Убрать</button>
+            </div>
+
+            <label for="mq-scope">Где искать</label>
+            <select id="mq-scope" class="input" @bind="_scope">
+                @foreach (var sc in Scopes) { <option value="@sc.Kind">@sc.Title</option> }
+            </select>
+            @if (_scope != MailDirectory.All)
+            {
+                <textarea class="input" rows="@(_scope == MailDirectory.List ? 3 : 1)" aria-label="@Scopes.First(x => x.Kind == _scope).Hint" placeholder="@Scopes.First(x => x.Kind == _scope).Hint" @bind="_scopeValue" @bind:event="oninput"></textarea>
+            }
+
+            <label for="mq-any">Искать везде</label>
+            <input id="mq-any" class="input" @bind="_q.Anywhere" @bind:event="oninput" autocomplete="off" title="В теме, тексте, у отправителя и получателей, в имени вложения и внутри файлов: Word, Excel, PowerPoint, PDF с текстом, TXT. Несколько — через «;», это «или»" />
+            <select class="input" aria-label="Как понимать несколько слов" @bind="_q.Words">
+                <option value="@MailWords.Phrase">Фраза: слова подряд</option>
+                <option value="@MailWords.All">Все слова, в любом порядке</option>
+                <option value="@MailWords.Any">Любое из слов</option>
+            </select>
+
+            <label for="mq-period">Период</label>
+            <select id="mq-period" class="input" value="@_period" @onchange="e => SetPeriod((string)e.Value!)">
+                @foreach (var p in Periods) { <option value="@p.Id">@p.Title</option> }
+                <option value="own">Свои даты</option>
+            </select>
+            <div class="row" style="gap:6px">
+                <input class="input" type="date" aria-label="С даты" value="@(_q.From?.ToString("yyyy-MM-dd"))" @onchange="e => SetDate(e, true)" />
+                <input class="input" type="date" aria-label="По дату" value="@(_q.To?.ToString("yyyy-MM-dd"))" @onchange="e => SetDate(e, false)" />
+            </div>
+
+            <label for="mq-from">Отправитель</label>
+            <input id="mq-from" class="input" @bind="_q.Sender" @bind:event="oninput" autocomplete="off" title="Часть адреса или имени" />
+            <label for="mq-to">Получатель</label>
+            <input id="mq-to" class="input" @bind="_q.Recipient" @bind:event="oninput" autocomplete="off" />
+            <label for="mq-subject">Тема</label>
+            <input id="mq-subject" class="input" @bind="_q.Subject" @bind:event="oninput" autocomplete="off" title="Любая часть темы" />
+            <label for="mq-text">Текст письма</label>
+            <input id="mq-text" class="input" @bind="_q.Text" @bind:event="oninput" autocomplete="off" title="С начала слова: «договор» найдёт «договора», «говор» — нет. Ищет и внутри вложений" />
+            <label for="mq-att">Имя вложения</label>
+            <input id="mq-att" class="input" @bind="_q.Attachment" @bind:event="oninput" autocomplete="off" placeholder="часть имени или *.docm" />
+            <label class="check"><input type="checkbox" @bind="_q.HasAttachments" /> Только с вложениями</label>
+            <label for="mq-size">Размер от, КБ</label>
+            <input id="mq-size" class="input" type="number" min="0" @bind="_q.MinSizeKb" />
+            <label for="mq-folder">Папка</label>
+            <input id="mq-folder" class="input" @bind="_q.Folder" @bind:event="oninput" autocomplete="off" title="Часть пути, например «Входящие»" />
+            <label for="mq-id">Message-ID</label>
+            <input id="mq-id" class="input" @bind="_q.MessageId" @bind:event="oninput" autocomplete="off" />
+            <label class="check"><input type="checkbox" @bind="_q.Archive" /> Искать и в архиве</label>
+            <label class="check"><input type="checkbox" @bind="_q.Recoverable" /> И в удалённых, доступных к восстановлению</label>
+        </div>
+        <div class="surface-footer row" style="gap:6px">
+            <button class="btn primary grow" @onclick="Search" disabled="@(Busy || !S.MailReady)">Найти</button>
+            <button class="btn" style="width:80px" @onclick="Stop" disabled="@(!Busy)">Стоп</button>
+        </div>
+    </section>
+
+    <section class="surface mail-results">
+        <div class="surface-header">
+            <div class="section-title">Найденные письма</div>
+            <div class="wrap" style="gap:6px;margin-top:8px">
+                @if (S.Can(Perm.MailRead)) { <button class="btn sm" @onclick="OpenSelected" disabled="@(Busy || _sel is null || Gone(_sel))">Открыть письмо</button> }
+                <button class="btn sm" @onclick="Everywhere" disabled="@(Busy || _sel is not { MessageId.Length: > 0 })" title="Найти это же письмо (по Message-ID) во всех ящиках: у кого оно есть">У кого есть это письмо</button>
+                @if (S.Can(Perm.MailRead)) { <button class="btn sm" @onclick="PickZip" disabled="@(Busy || _marked.Count == 0)">Скачать вложения…</button> }
+                @if (S.Can(Perm.MailDelete))
+                {
+                    <button class="btn sm" @onclick="() => _delMails = Marked()" disabled="@(Busy || _marked.Count == 0)">Удалить…</button>
+                    <button class="btn sm" @onclick="PickDelete" disabled="@(Busy || _marked.Count == 0)">Удалить вложения…</button>
+                }
+                <button class="btn sm" @onclick="() => Report(true)" disabled="@(Busy || _report is null)">Отчёт HTML</button>
+                <button class="btn sm" @onclick="() => Report(false)" disabled="@(Busy || _report is null)">CSV</button>
+            </div>
+        </div>
+        <div class="mail-summary" role="status">
+            <span class="strong">@(Busy ? _status : _report?.Summary ?? "")</span>
+            @if (_marked.Count > 0) { <span class="muted small"> · отмечено: @_marked.Count</span> }
+            @if (_error.Length > 0) { <div class="error small" style="margin-top:4px">@_error</div> }
+            @if (!Busy && _report?.ProblemsText is { Length: > 0 } pr) { <div class="error small mail-problems">@pr</div> }
+        </div>
+        <div class="scroll mail-list">
+            <table class="grid">
+                <thead><tr>
+                    <th style="width:34px"><input type="checkbox" aria-label="Отметить все найденные" title="Все найденные, на всех страницах" checked="@AllMarked" @onchange="e => MarkAll((bool)e.Value!)" disabled="@(Busy || Hits.Count == 0)" /></th>
+                    <th style="width:118px">Получено</th><th style="width:17%">Ящик</th><th style="width:22%">Отправитель</th><th>Тема</th><th style="width:14%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
+                </tr></thead>
+                <tbody>
+                    @foreach (var h in Hits.Skip(_page * PageSize).Take(PageSize))
+                    {
+                        <tr @key="h" class="@(ReferenceEquals(h, _sel) ? "selected" : "") @(Gone(h) ? "mail-gone" : "")" @onclick="() => Select(h)">
+                            <td @onclick:stopPropagation="true"><input type="checkbox" aria-label="Отметить письмо" checked="@_marked.Contains(h)" disabled="@(Busy || Gone(h))" @onchange="e => Mark(h, (bool)e.Value!)" /></td>
+                            <td>@h.ReceivedText</td><td title="@h.Mailbox">@h.Mailbox</td><td title="@h.SenderText">@h.SenderText</td>
+                            <td title="@h.SubjectText">@if (h.State.Length > 0) { <span class="sbadge @(h.State.StartsWith("не ") ? "sev-warn" : "sev-none")" title="@h.State">@h.State</span> } @h.SubjectText</td>
+                            <td title="@h.Place">@h.Place</td><td>@h.SizeText</td><td>@h.AttachText</td>
+                        </tr>
+                    }
+                    @if (Hits.Count == 0) { <tr><td colspan="8" class="muted" style="white-space:normal">@(Busy ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.")</td></tr> }
+                </tbody>
+            </table>
+        </div>
+        @if (Hits.Count > PageSize)
+        {
+            <div class="mail-pages">
+                <button class="btn sm" @onclick="() => _page--" disabled="@(_page == 0)">←</button>
+                <span class="small">@(_page * PageSize + 1)–@Math.Min(Hits.Count, (_page + 1) * PageSize) из @Hits.Count</span>
+                <button class="btn sm" @onclick="() => _page++" disabled="@((_page + 1) * PageSize >= Hits.Count)">→</button>
+            </div>
+        }
+        <div class="scroll mail-detail">
+            @if (_sel is { } s)
+            {
+                <div class="mail-head">
+                    <div class="strong">@s.SubjectText</div>
+                    <div class="small"><span class="muted">От:</span> @s.SenderText</div>
+                    <div class="small"><span class="muted">Кому:</span> @(_open?.To is { Length: > 0 } to ? to : s.To)</div>
+                    @if (_open?.Cc is { Length: > 0 } cc) { <div class="small"><span class="muted">Копия:</span> @cc</div> }
+                    <div class="small"><span class="muted">Получено:</span> @s.ReceivedText, @s.SizeText · @s.Mailbox, @s.Place</div>
+                    @if (s.MessageId.Length > 0) { <div class="small muted">@s.MessageId</div> }
+                    @if (s.InFile) { <div class="small">Искомые слова — внутри вложения, в самом письме их нет.</div> }
+                    @if (s.State.Length > 0) { <div class="small strong">Сделано: @s.State</div> }
+                </div>
+                @if (_open is null)
+                {
+                    @if (s.Attachments.Length > 0) { <div class="small" style="margin-top:6px"><span class="muted">Вложения:</span> @s.Attachments</div> }
+                }
+                else
+                {
+                    @foreach (var a in _files)
+                    {
+                        <div class="mail-file" @key="a.Id">
+                            <span class="grow ell" title="@a.Name">📎 @a.Name <span class="muted small">@a.SizeText@(a.Note.Length > 0 ? " · " + a.Note : "")</span></span>
+                            <button class="btn sm" @onclick="() => Preview(a)" disabled="@Busy">Смотреть</button>
+                            <button class="btn sm" @onclick="() => Download(a)" disabled="@Busy">Скачать</button>
+                        </div>
+                    }
+                    <pre class="mail-body">@Cut(_open.Body)</pre>
+                }
+            }
+            else { <div class="muted small">Выберите письмо в списке.</div> }
+        </div>
+    </section>
+</div>
+
+@if (_view is { } v)
+{
+    <div class="overlay">
+        <div class="window mail-view" role="dialog" aria-label="Просмотр вложения">
+            <div class="window-title ell">@_viewFile!.Name <span class="muted small">@_viewFile.SizeText</span></div>
+            <div class="mail-view-body">
+                @if (v.Kind == "image") { <div class="scroll mail-view-img"><img src="@_viewUrl" alt="@_viewFile.Name" /></div> }
+                else if (v.Kind == "pdf") { <iframe src="@_viewUrl" title="@_viewFile.Name"></iframe> }
+                else if (v.Kind == "text") { <pre class="scroll">@v.Text</pre> }
+            </div>
+            <div class="window-buttons" style="padding-top:12px;align-items:center">
+                <span class="muted small grow">@v.Note</span>
+                <button class="btn" @onclick="() => Download(_viewFile)" disabled="@Busy">Скачать</button>
+                <button class="btn primary" style="width:100px" @onclick="CloseView">Закрыть</button>
+            </div>
+        </div>
+    </div>
+}
+@if (_saveAs is not null)
+{
+    <div class="overlay">
+        <div class="window">
+            <div class="window-title">Сохранить запрос</div>
+            <div class="window-body">
+                <label class="small" for="mq-name">Имя. Сохраняются все условия и «Где искать»; запрос виден только вам.</label>
+                <input id="mq-name" class="input" style="width:100%;margin-top:6px" @bind="_saveAs" @bind:event="oninput" maxlength="80" />
+                @if (_saveError.Length > 0) { <div class="error small">@_saveError</div> }
+            </div>
+            <div class="window-buttons">
+                <button class="btn" style="width:100px" @onclick="() => { _saveAs = null; _saveError = string.Empty; }">Отмена</button>
+                <button class="btn primary" style="width:120px" @onclick="SaveQuery">Сохранить</button>
+            </div>
+        </div>
+    </div>
+}
+@if (_delMails is { } dm) { <MailDeleteDialog Hits="dm" OnClose="DeleteMails" /> }
+@if (_pick is { } pk) { <MailAttachDialog Files="pk.Files" Errors="pk.Errors" Mask="@_q.Attachment" Deleting="pk.Deleting" OnClose="Picked" /> }

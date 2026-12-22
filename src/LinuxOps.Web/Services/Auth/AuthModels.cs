@@ -32,6 +32,9 @@ public static class Perm
     public const string SessionsWatch = "sessions.watch"; // смотреть чужой идущий сеанс вживую (только просмотр)
     public const string SessionsClose = "sessions.close"; // закрыть чужой идущий сеанс
     public const string Browser = "browser";              // браузер: веб-страницы из белого списка; к хостам не привязан — действует из любого назначения
+    public const string MailSearch = "mail.search";       // вкладка Mail: искать письма во всех ящиках, список и отчёт — без текста писем
+    public const string MailRead = "mail.read";           // Mail: читать текст писем, смотреть и скачивать вложения
+    public const string MailDelete = "mail.delete";       // Mail: удалять письма и вложения
     public const string NetConfig = "net.config";         // конфиги сетевых устройств: смотреть, сравнивать, скачивать, снимать (по папкам/хостам)
 
     public static readonly (string Id, string Text)[] All =
@@ -57,6 +60,9 @@ public static class Perm
         (FilesRead, "Файлы: смотреть и скачивать"),
         (FilesWrite, "Файлы: загружать, удалять, переименовывать"),
         (NetConfig, "Конфиги сетевых устройств: смотреть, сравнивать, скачивать, снимать"),
+        (MailSearch, "Mail: искать письма в ящиках Exchange — список и отчёт, без текста писем (только назначение на «всё»)"),
+        (MailRead, "Mail: читать текст писем, смотреть и скачивать вложения (вместе с «искать»)"),
+        (MailDelete, "Mail: удалять письма и вложения (вместе с «искать»)"),
         (AuditView, "Журнал аудита и записи сеансов (только назначение на «всё»)"),
         (Settings, "Настройки: вход, роли, назначения (только назначение на «всё»)"),
         (SessionsWatch, "Сеансы: смотреть идущие вживую (только назначение на «всё»)"),
@@ -66,7 +72,7 @@ public static class Perm
     };
 
     /// <summary>Действуют только из назначения на «всё»: у них нет объекта.</summary>
-    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Projects, ApiProjects };
+    public static readonly HashSet<string> Global = new() { AuditView, Settings, Vcenter, HostsEdit, SessionsWatch, SessionsClose, Projects, ApiProjects, MailSearch, MailRead, MailDelete };
 
     /// <summary>В своих ролях не выдаются.</summary>
     /// Inventory полный и vCenter — только админы (владелец, 22.11.2026).
@@ -74,13 +80,15 @@ public static class Perm
 
     /// <summary>
     /// В своих ролях есть, но назначить роль с ними может только админ (не владелец «Настроек»).
-    /// Иначе «Настройки» → роль с inv.* → себе заведение хостов.
+    /// Иначе «Настройки» → роль с inv.* → себе заведение хостов, а с mail.* — чужую почту.
     /// </summary>
-    public static readonly HashSet<string> AdminOnlyGrant = new() { InvHosts, InvFolders };
+    public static readonly HashSet<string> AdminOnlyGrant = new() { InvHosts, InvFolders, MailSearch, MailRead, MailDelete };
 
     /// <summary>Пояснение к праву — подсказкой в редакторе роли; пусто — хватает названия.</summary>
     public static string Note(string id) => id == ApiProjects
         ? "Действует только из назначения на «всё». Открывает отчёты всех проектов GitHub и GitLab; в них могут быть имена хостов и контейнеров, где проект развёрнут."
+        : id == MailSearch ? "Видны отправитель, получатели, тема, дата и имена вложений во всех ящиках, доступных учётке поиска. Искать можно и по словам в тексте."
+        : id is MailRead or MailDelete ? "Действует вместе с «Mail: искать письма». Каждое действие пишется в аудит."
         : "";
 
     public static string Short(string id) => id switch
@@ -90,6 +98,7 @@ public static class Perm
         InvHosts => "Inventory: хосты", InvFolders => "Inventory: папки",
         Terminal => "терминал", Rdp => "RDP", RdpPoolAdmin => "RDP: пул админов", RdpPoolUser => "RDP: пул пользователей",
         FilesRead => "файлы: чтение", FilesWrite => "файлы: запись", NetConfig => "конфиги устройств",
+        MailSearch => "почта: поиск", MailRead => "почта: чтение", MailDelete => "почта: удаление",
         AuditView => "аудит", Settings => "настройки", Vcenter => "vCenter",
         SessionsWatch => "сеансы: смотреть", SessionsClose => "сеансы: закрывать", Browser => "браузер", _ => id
     };

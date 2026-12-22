@@ -1,0 +1,72 @@
+@* ⚙ → «Почта» (0.7.48): общее подключение к Exchange для вкладки Mail. Сохранённый пароль в браузер не отдаётся. *@
+@implements IDisposable
+
+<div class="muted small" style="margin-bottom:10px">
+    Подключение общее: под этой учёткой ищут все, у кого есть права «Mail» (⚙ → «Права», роль на «всё»; выдаёт только админ). Учётке нужна роль Exchange «ApplicationImpersonation».
+    Она открывает чужие ящики, поэтому заведите отдельную учётку и ограничьте роль нужными ящиками. Пароль хранится зашифрованным, все действия с письмами пишутся в аудит.
+</div>
+<div class="form-grid">
+    <label for="mail-url">Сервер</label>
+    <div>
+        <input id="mail-url" class="input" @bind="_url" autocomplete="off" placeholder="mail.example.ru" style="width:360px" />
+        <div class="muted small">Exchange 2019 или SE, только https.</div>
+    </div>
+    <label></label>
+    <label class="check"><input type="checkbox" @bind="_anyCert" /> Не проверять сертификат (самоподписанный)</label>
+    <label for="mail-user">Учётка</label>
+    <input id="mail-user" class="input" @bind="_user" autocomplete="off" placeholder="ДОМЕН\имя" style="width:360px" />
+    <label for="mail-pass">Пароль</label>
+    <input id="mail-pass" class="input" type="password" @bind="_password" autocomplete="new-password" placeholder="@(_st.Password ? "задан — введите новый, чтобы заменить" : "не задан")" style="width:360px" />
+    <label for="mail-box">Ящик</label>
+    <div>
+        <input id="mail-box" class="input" @bind="_box" autocomplete="off" placeholder="user@example.ru" style="width:360px" />
+        <div class="muted small">Только для проверки: вход и права учётки. Писем проверка не читает.</div>
+    </div>
+</div>
+<div class="muted small" style="margin-top:8px">Список ящиков, группы и подразделения берутся из AD учёткой поиска из ⚙ → «Вход».</div>
+<div class="wrap" style="margin-top:10px">
+    <button class="btn primary" @onclick="Save">Сохранить</button>
+    <button class="btn" style="margin-left:6px" @onclick="Probe" disabled="@_busy">Проверить</button>
+    @if (_st.Url.Length > 0) { <button class="btn" style="margin-left:6px" @onclick="Forget">Удалить подключение</button> }
+</div>
+<div class="small" style="margin-top:8px;white-space:pre-line" role="status">@_msg</div>
+
+@code {
+    [Parameter, EditorRequired] public WebSession S { get; set; } = null!;
+    private (string Url, string User, bool Password, bool IgnoreCert) _st;
+    private string _url = "", _user = "", _password = "", _box = "", _msg = "";
+    private bool _anyCert, _busy;
+    private readonly CancellationTokenSource _closed = new();
+
+    protected override void OnInitialized() => Reload();
+
+    private void Reload()
+    {
+        _st = S.MailState;
+        (_url, _user, _anyCert, _password) = (_st.Url, _st.User, _st.IgnoreCert, "");
+    }
+
+    private void Save()
+    {
+        _msg = S.SaveMail(_url, _user, _password, _anyCert);
+        if (_msg == "Сохранено.") Reload();
+    }
+
+    private async Task Forget()
+    {
+        if (!await S.Dialogs.Confirm("Удалить подключение к Exchange? Вкладка Mail перестанет работать у всех.", "Почта")) return;
+        _msg = S.ForgetMail();
+        Reload();
+    }
+
+    private async Task Probe()
+    {
+        _busy = true;
+        _msg = "Проверяю…";
+        try { _msg = await S.ProbeMail(_url, _user, _password, _anyCert, _box, _closed.Token); }
+        catch (OperationCanceledException) { }
+        finally { _busy = false; }
+    }
+
+    public void Dispose() => _closed.Cancel();
+}

@@ -1,0 +1,36 @@
+@* Подтверждение удаления писем: что удаляем, как и число писем для подтверждения. *@
+@using LinuxOps.Services.Mail
+
+<div class="overlay">
+    <div class="window wide" role="dialog" aria-label="Удаление писем">
+        <div class="window-title">Удаление писем</div>
+        <div class="window-body">
+            <div class="strong">Писем: @Hits.Count, ящиков: @Hits.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase).Count()</div>
+            <div class="muted small" style="margin:6px 0 12px">
+                @foreach (var g in _groups.Take(6)) { <div class="ell">• @g.Key.SubjectText — @g.Key.SenderText: @g.Count()</div> }
+                @if (_groups.Count > 6) { <div>… и ещё разных писем: @(_groups.Count - 6)</div> }
+            </div>
+            <label class="check"><input type="radio" name="mail-del" checked="@(!_hard)" @onchange="() => _hard = false" /> С возможностью восстановления</label>
+            <div class="muted small mail-under">Письма уйдут в «Восстановить удалённые элементы» Outlook, пока не выйдет срок хранения базы (обычно 14 дней).</div>
+            <label class="check"><input type="radio" name="mail-del" checked="@_hard" @onchange="() => _hard = true" /> Безвозвратно</label>
+            <div class="muted small mail-under">Вернуть нельзя, кроме резервной копии. При включённом удержании ящика Exchange сохранит свою копию.</div>
+            @if (Hits.Count(h => h.InRecoverable) is > 0 and var n) { <div class="error small">Уже лежат в восстановимых: @n. Их удаляет только «Безвозвратно».</div> }
+            <label for="mail-del-n" style="display:block;margin-top:12px">Чтобы подтвердить, введите число писем: @Hits.Count</label>
+            <input id="mail-del-n" class="input" style="width:120px;margin-top:4px" @bind="_number" @bind:event="oninput" autocomplete="off" inputmode="numeric" />
+        </div>
+        <div class="window-buttons">
+            <button class="btn" style="width:100px" @onclick="() => OnClose.InvokeAsync(null)">Отмена</button>
+            <button class="btn danger" style="width:120px" @onclick="() => OnClose.InvokeAsync(_hard)" disabled="@(_number.Trim() != Hits.Count.ToString())">Удалить</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<MailHit> Hits { get; set; } = null!;
+    /// <summary>null — отмена, true — безвозвратно.</summary>
+    [Parameter] public EventCallback<bool?> OnClose { get; set; }
+    private List<IGrouping<(string SenderText, string SubjectText), MailHit>> _groups = new();
+    private bool _hard;
+    private string _number = "";
+    protected override void OnInitialized() => _groups = Hits.GroupBy(h => (h.SenderText, h.SubjectText)).OrderByDescending(g => g.Count()).ToList();
+}

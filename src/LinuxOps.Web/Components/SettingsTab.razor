@@ -151,6 +151,10 @@ else
                 <ProjectSourcesPanel S="S" />
                 break;
 
+            case "mail":
+                <MailConnectionPanel S="S" />
+                break;
+
             case "cert":
                 <CertPanel S="S" />
                 break;
@@ -288,6 +292,7 @@ else
         new("keys", "🔐", "Ключи SSH", "Логин службы, срок смены и удаление ключа"),
         new("pool", "🪟", "Пул RDP", "Две группы AD: админы — пароль на сеанс, пользователи — по сроку"),
         new("projects", "📦", "Проекты", "Токены GitHub и GitLab для вкладки Projects"),
+        new("mail", "✉", "Почта", "Подключение к Exchange для вкладки Mail — только «Админ»"),
         new("net", "🌐", "Выход в интернет", "Прокси сервера для сверки CVE и туннеля «через сервер»"),
         new("cert", "📜", "Сертификат", "HTTPS веб-интерфейса: текущий и установка PFX или PEM"),
         new("browser", "🕸", "Браузер", "Белый список адресов и буфер обмена для вкладки Browser"),
@@ -297,7 +302,7 @@ else
     private const string SecKey = "lo.settings.section";
     private string _sec = "look";
 
-    private IEnumerable<Section> Sections => AllSections.Where(s => s.Id != "ps" || S.Can(Perm.Vcenter));
+    private IEnumerable<Section> Sections => AllSections.Where(s => s.Id switch { "ps" => S.Can(Perm.Vcenter), "mail" => S.IsAdmin, _ => true });
     private Section Current => Sections.FirstOrDefault(s => s.Id == _sec) ?? AllSections[0];
 
     private async Task Go(string id)
@@ -810,6 +815,12 @@ else
         if (_edit is null || _edit.Builtin || !S.Can(Perm.Settings)) return;
         if (string.IsNullOrWhiteSpace(_edit.Name)) { _roleMsg = "Введите имя."; return; }
         if (_roles.Any(r => r.Id != _edit.Id && string.Equals(r.Name.Trim(), _edit.Name.Trim(), StringComparison.OrdinalIgnoreCase))) { _roleMsg = "Роль с таким именем уже есть."; return; }
+        if (!S.MaySaveRole(_edit, Store.LoadRoles().FirstOrDefault(r => r.Id == _edit.Id)))
+        {
+            Audit.Write(S.Who, "отказ: нет права", $"добавить в роль «{_edit.Name}» права, которые выдаёт только админ");
+            _roleMsg = "Права с пометкой «выдаёт только админ» добавляет в роль только админ.";
+            return;
+        }
         Store.SaveRole(_edit);
         Audit.Write(S.Who, "настройки: роль сохранена", $"{_edit.Name}: {string.Join(", ", _edit.Perms.Select(Perm.Short))}");
         var id = _edit.Id;

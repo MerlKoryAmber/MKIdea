@@ -34,6 +34,13 @@ public sealed partial class WebSession
     public bool MayGrant(Role? r) => r is not null && (IsAdmin ||
         (!r.Perms.Any(Perm.AdminOnly.Contains) && !r.Perms.Any(Perm.AdminOnlyGrant.Contains)));
 
+    /// <summary>
+    /// Сохранить роль: добавить в неё права AdminOnlyGrant может только админ — иначе «Настройки» → дописать их
+    /// в роль, которая уже назначена тебе. saved — роль до правки, null — новая.
+    /// </summary>
+    public bool MaySaveRole(Role edited, Role? saved) => IsAdmin ||
+        !edited.Perms.Any(p => (Perm.AdminOnly.Contains(p) || Perm.AdminOnlyGrant.Contains(p)) && saved?.Perms.Contains(p) != true);
+
     /// <summary>Вкладка Inventory: полный Inventory или делегирование в папке.</summary>
     public bool CanInventoryTab => Can(Perm.HostsEdit) || Can(Perm.InvHosts) || Can(Perm.InvFolders);
 

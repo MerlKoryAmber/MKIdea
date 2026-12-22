@@ -1,0 +1,76 @@
+@* Выбор вложений отмеченных писем: скачать архивом или убрать из писем. По умолчанию не отмечено ничего. *@
+@using LinuxOps.Services.Mail
+
+<div class="overlay">
+    <div class="window mail-attach" role="dialog" aria-label="@Title">
+        <div class="window-title">@Title</div>
+        <div class="window-body mail-attach-body">
+            <div class="muted small">@(Deleting ? "Отметьте, какие вложения убрать. Сами письма остаются в ящиках: текст, дата и пометка о прочтении не меняются." : "Отметьте, какие вложения скачать — одним архивом ZIP, папка на письмо, не больше 100 МБ.")</div>
+            <div class="row" style="gap:6px;margin:8px 0">
+                <input class="input grow" aria-label="Маска имени" placeholder="Маска имени: *.docm или часть имени; несколько — через «;»" @bind="_mask" @bind:event="oninput" />
+                <button class="btn sm" @onclick="MarkMask" disabled="@(MailQuery.Split(_mask).Length == 0)">Отметить</button>
+                <button class="btn sm" @onclick="() => _on.UnionWith(Files.Where(Free))">Все</button>
+                <button class="btn sm" @onclick="() => _on.Clear()">Снять</button>
+            </div>
+            @if (Errors.Count > 0) { <div class="error small" style="margin:0 0 6px">Не прочитано писем: @Errors.Count. @string.Join("; ", Errors.Take(3))</div> }
+            <div class="scroll mail-attach-list">
+                <table class="grid">
+                    <thead><tr><th style="width:34px"></th><th style="width:26%">Вложение</th><th style="width:70px">Размер</th><th>Письмо</th><th style="width:20%">Ящик</th><th style="width:118px">Получено</th><th style="width:18%">Примечание</th></tr></thead>
+                    <tbody>
+                        @foreach (var a in Files.Take(MaxRows))
+                        {
+                            <tr @key="a.Id" @onclick="() => Toggle(a)">
+                                <td @onclick:stopPropagation="true"><input type="checkbox" aria-label="@a.Name" checked="@_on.Contains(a)" disabled="@(!Free(a))" @onchange="() => Toggle(a)" /></td>
+                                <td title="@a.Name">@a.Name</td><td>@a.SizeText</td><td title="@a.Hit.SubjectText">@a.Hit.SubjectText</td><td title="@a.Hit.Mailbox">@a.Hit.Mailbox</td><td>@a.Hit.ReceivedText</td><td title="@a.Note">@a.Note</td>
+                            </tr>
+                        }
+                        @if (Files.Count > MaxRows) { <tr><td colspan="7" class="muted">Показаны первые @MaxRows из @Files.Count. Маска и «Все» действуют на все.</td></tr> }
+                    </tbody>
+                </table>
+            </div>
+            <div class="strong" style="margin-top:8px" role="status">Отмечено вложений: @_on.Count из @Files.Count@(_on.Count > 0 ? $", писем: {_on.Select(a => (a.Hit.Mailbox, a.Hit.Id)).Distinct().Count()}, {SizeText(_on.Sum(a => (long)a.Size))}" : "")</div>
+            @if (Deleting)
+            {
+                <label class="check" style="margin-top:8px"><input type="checkbox" @bind="_keep" /> Сначала сохранить исходные письма в «Восстановить удалённые элементы» их ящиков</label>
+                <div class="muted small mail-under">Так вложение можно вернуть, пока не выйдет срок хранения базы (обычно 14 дней). Копия не сохранилась — письмо не меняется.</div>
+                @if (!_keep) { <div class="error small" style="margin:0 0 6px">Без копии вернуть вложения будет нельзя.</div> }
+                <label class="check"><input type="checkbox" @bind="_note" /> Дописать в конец письма, какие вложения удалены и когда (меняет текст письма)</label>
+                <div class="row" style="gap:8px;margin-top:10px">
+                    <label for="mail-att-n">Чтобы подтвердить, введите число отмеченных вложений:</label>
+                    <input id="mail-att-n" class="input" style="width:90px" @bind="_number" @bind:event="oninput" autocomplete="off" inputmode="numeric" />
+                </div>
+            }
+        </div>
+        <div class="window-buttons">
+            <button class="btn" style="width:100px" @onclick="() => OnClose.InvokeAsync(null)">Отмена</button>
+            @if (Deleting) { <button class="btn danger" @onclick="Ok" disabled="@(_on.Count == 0 || _number.Trim() != _on.Count.ToString())">Удалить вложения</button> }
+            else { <button class="btn primary" @onclick="Ok" disabled="@(_on.Count == 0)">Скачать (@_on.Count)</button> }
+        </div>
+    </div>
+</div>
+
+@code {
+    public sealed record Choice(List<MailAttachment> Files, bool KeepCopy, bool Note);
+
+    private const int MaxRows = 500;
+    [Parameter, EditorRequired] public List<MailAttachment> Files { get; set; } = null!;
+    [Parameter] public List<string> Errors { get; set; } = new();
+    [Parameter] public string Mask { get; set; } = "";
+    [Parameter] public bool Deleting { get; set; }
+    [Parameter] public EventCallback<Choice?> OnClose { get; set; }
+
+    private readonly HashSet<MailAttachment> _on = new();
+    private string _mask = "", _number = "";
+    private bool _keep = true, _note;
+
+    private string Title => Deleting ? "Удаление вложений" : "Скачать вложения";
+    /// <summary>Из подписанных и зашифрованных писем вложения не убираем, скачать можно любые.</summary>
+    private bool Free(MailAttachment a) => !Deleting || a.Locked.Length == 0;
+
+    private static string SizeText(long b) => b < 1L << 20 ? $"{Math.Max(1, b >> 10)} КБ" : $"{b / 1048576.0:0.0} МБ";
+    protected override void OnInitialized() => _mask = Mask;
+    private void Toggle(MailAttachment a) { if (Free(a) && !_on.Remove(a)) _on.Add(a); }
+    /// <summary>Картинки из текста письма маской не цепляются — только вручную или «Все».</summary>
+    private void MarkMask() => _on.UnionWith(Files.Where(a => Free(a) && !a.Inline && MailQuery.Split(_mask).Any(m => MailQuery.NameMatches(a.Name, m))));
+    private Task Ok() => OnClose.InvokeAsync(new Choice(Files.Where(_on.Contains).ToList(), _keep, _note));
+}

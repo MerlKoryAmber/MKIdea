@@ -13,23 +13,27 @@ public static class MailDirectory
     private const string Boxes = "(objectCategory=person)(mail=*)(msExchMailboxGuid=*)(|(msExchRecipientTypeDetails=1)(msExchRecipientTypeDetails=2)(msExchRecipientTypeDetails=4)(msExchRecipientTypeDetails=16)(msExchRecipientTypeDetails=32))";
 
     /// <summary>LDAP-вызовы Windows не прерываются: молчащий контроллер держал бы поиск вечно — ждём отдельно, с отменой и пределом.</summary>
-    public static async Task<List<MailBox>> Find(MailServer server, string kind, string value, CancellationToken ct)
+    public static Task<List<MailBox>> Find(MailServer server, string kind, string value, CancellationToken ct) =>
+        Find(!server.Current && server.Directory.Length == 0 ? null : () => Connect(server), server.Current ? "" : server.Directory, kind, value, ct);
+
+    /// <summary>connect — чем подключиться к AD (веб входит через LDAPS из своих настроек); null — контроллер не задан.</summary>
+    public static async Task<List<MailBox>> Find(Func<LdapConnection>? connect, string dc, string kind, string value, CancellationToken ct)
     {
         if (kind == List) return Parse(value);
-        var work = Task.Factory.StartNew(() => Load(server, kind, value, ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var work = Task.Factory.StartNew(() => Load(connect, kind, value, ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try { return await work.WaitAsync(TimeSpan.FromMinutes(2), ct); }
-        catch (TimeoutException) { throw new InvalidOperationException($"Контроллер домена {(server.Current ? "" : server.Directory + " ")}не ответил за 2 минуты."); }
+        catch (TimeoutException) { throw new InvalidOperationException($"Контроллер домена {(dc.Length > 0 ? dc + " " : "")}не ответил за 2 минуты."); }
     }
 
-    private static List<MailBox> Load(MailServer server, string kind, string value, CancellationToken ct)
+    private static List<MailBox> Load(Func<LdapConnection>? connect, string kind, string value, CancellationToken ct)
     {
         value = value.Trim();
         if (kind != All && value.Length == 0) throw new InvalidOperationException(kind switch
         {
             Group => "Укажите группу AD.", Ou => "Укажите подразделение (OU).", _ => "Укажите базу Exchange."
         });
-        if (!server.Current && server.Directory.Length == 0) throw new InvalidOperationException("Укажите контроллер домена в «Подключение…» — список ящиков берётся из AD.");
-        using var ldap = Connect(server);
+        if (connect is null) throw new InvalidOperationException("Укажите контроллер домена в «Подключение…» — список ящиков берётся из AD.");
+        using var ldap = connect();
         var naming = Read(ldap, "", "(objectClass=*)", SearchScope.Base, ["defaultNamingContext", "configurationNamingContext"], ct).FirstOrDefault()
             ?? throw new InvalidOperationException("Контроллер домена не ответил на запрос.");
         var root = Value(naming, "defaultNamingContext");

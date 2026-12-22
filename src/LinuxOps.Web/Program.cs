@@ -37,6 +37,7 @@ builder.Services.AddSingleton<LoginService>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Guac.GuacTickets>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Guac.GuacLive>();
 builder.Services.AddSingleton<LinuxOps.Web.Services.Files.FileDownloads>();
+builder.Services.AddSingleton<LinuxOps.Web.Services.Files.MailFiles>();
 builder.Services.AddSingleton<BrowserHost>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<BrowserHost>());
 builder.Services.AddSingleton<FleetCheck>();
@@ -101,6 +102,7 @@ LinuxOps.Web.Services.Api.ApiEndpoints.MapApi(app);
 app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 app.MapGuac();
 LinuxOps.Web.Services.Files.FileDownloads.Map(app);
+LinuxOps.Web.Services.Files.MailFiles.Map(app);
 BrandLogo.Map(app);
 // Окно открыто и с ним работают — продлить сессию (иначе через IdleMinutes — выход).
 app.MapGet("/auth/ping", () => Results.NoContent()).RequireAuthorization();

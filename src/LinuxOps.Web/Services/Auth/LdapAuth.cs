@@ -142,6 +142,21 @@ public static class LdapAuth
         }
     }
 
+    /// <summary>Соединение под учёткой поиска — для списка ящиков (вкладка Mail). Ошибка настройки — InvalidOperationException.</summary>
+    public static LdapConnection OpenLookup(AuthSettings s, string lookupPassword)
+    {
+        if (string.IsNullOrWhiteSpace(s.AdServers) || string.IsNullOrWhiteSpace(s.AdDomain) || string.IsNullOrWhiteSpace(s.AdLookupUser) || string.IsNullOrEmpty(lookupPassword))
+            throw new InvalidOperationException("Список ящиков берётся из AD: задайте контроллер и учётку для поиска в ⚙ → «Вход». Без этого доступен поиск по указанным ящикам.");
+        var conn = Connect(s);
+        try
+        {
+            conn.Timeout = TimeSpan.FromSeconds(60);
+            conn.Bind(new NetworkCredential(s.AdLookupUser.Contains('\\') || s.AdLookupUser.Contains('@') ? s.AdLookupUser.Trim() : $"{s.AdLookupUser.Trim()}@{s.AdDomain}", lookupPassword));
+            return conn;
+        }
+        catch { conn.Dispose(); throw; }
+    }
+
     private static int _native;
 
     /// <summary>

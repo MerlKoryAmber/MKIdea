@@ -72,6 +72,75 @@ public static class MailAttachments
     /// <summary>Имя пишет отправитель: символ разворота текста показал бы «exe.docx» вместо «xcod.exe».</summary>
     private static string Clean(string name) => new(name.Select(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format ? '_' : c).ToArray());
 
+    /// <summary>Содержимое вложения. Вложенное письмо отдаётся файлом .eml.</summary>
+    public static async Task<(string Name, byte[] Data)> Content(MailServer server, MailAttachment a, CancellationToken ct)
+    {
+        using var ews = new EwsClient(server);
+        var r = await ews.Call(new XElement(M + "GetAttachment", new XElement(M + "AttachmentShape", new XElement(T + "IncludeMimeContent", "true")),
+            new XElement(M + "AttachmentIds", new XElement(T + "AttachmentId", new XAttribute("Id", a.Id)))), a.Hit.Mailbox, ct);
+        if (r.Descendants(T + "FileAttachment").FirstOrDefault() is { } file)
+            return (a.Name, Convert.FromBase64String((string?)file.Element(T + "Content") ?? ""));
+        if (r.Descendants(T + "MimeContent").FirstOrDefault()?.Value is { } mime)
+            return (a.Name.EndsWith(".eml", StringComparison.OrdinalIgnoreCase) ? a.Name : a.Name + ".eml", Convert.FromBase64String(mime));
+        throw new InvalidOperationException(r.Descendants(T + "ReferenceAttachment").Any() ? "это ссылка на файл в облаке, самого файла в письме нет" : "Exchange не отдал содержимое вложения");
+    }
+
+    /// <summary>Вложения одним архивом: папка на письмо. Что не прочиталось — в списке ошибок и в «ошибки.txt» архива.</summary>
+    public static async Task<(byte[] Zip, List<string> Errors)> Zip(MailServer server, IReadOnlyList<MailAttachment> files, Action<string>? progress, CancellationToken ct)
+    {
+        var errors = new List<string>();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            async Task Add(string path, byte[] data) { await using var s = zip.CreateEntry(path, System.IO.Compression.CompressionLevel.Fastest).Open(); await s.WriteAsync(data, ct); }
+            var done = 0;
+            foreach (var a in files)
+            {
+                try
+                {
+                    var (name, data) = await Content(server, a, ct);
+                    var dir = $"{MailActions.SafeName(a.Hit.Mailbox, 80)}/{Path.GetFileNameWithoutExtension(MailActions.FileName(a.Hit))}";
+                    var file = MailActions.SafeName(name, 120);
+                    var path = $"{dir}/{file}";
+                    for (var n = 2; !used.Add(path); n++) path = $"{dir}/{Path.GetFileNameWithoutExtension(file)} ({n}){Path.GetExtension(file)}";
+                    await Add(path, data);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex) { errors.Add($"{a.Hit.Mailbox}, «{a.Hit.SubjectText}», {a.Name}: {MailSearch.Why(ex)}"); }
+                progress?.Invoke($"скачано вложений {++done} из {files.Count}");
+            }
+            if (errors.Count > 0) await Add("ошибки.txt", System.Text.Encoding.UTF8.GetBytes(string.Join("\r\n", errors)));
+        }
+        return (ms.ToArray(), errors);
+    }
+
+    /// <summary>
+    /// Копия письма целиком — в «Восстановимые» того же ящика (в архиве — в восстановимые архива): удалённое вложение можно вернуть,
+    /// пока не вышел срок хранения базы, и почта не ложится на диск сервера. Возвращает письма, которые скопировать не удалось.
+    /// </summary>
+    public static async Task<Dictionary<MailHit, string>> KeepCopies(MailServer server, IReadOnlyList<MailHit> hits, Action<string>? progress, CancellationToken ct)
+    {
+        using var ews = new EwsClient(server);
+        var bad = new Dictionary<MailHit, string>(ReferenceEqualityComparer.Instance);
+        var done = 0;
+        foreach (var h in hits)
+        {
+            if (ct.IsCancellationRequested) { bad[h] = NotRun; continue; }
+            try
+            {
+                var target = h.Store == MailSearch.StoreArchive || h.InRecoverable && h.Store != MailSearch.StoreRecoverable ? "archiverecoverableitemsdeletions" : "recoverableitemsdeletions";
+                var r = await ews.Call(new XElement(M + "CopyItem", new XElement(M + "ToFolderId", new XElement(T + "DistinguishedFolderId", new XAttribute("Id", target))),
+                    new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", h.Id)))), h.Mailbox, CancellationToken.None);
+                if (r.Element(M + "ResponseMessages")?.Elements().FirstOrDefault() is not { } answer) bad[h] = "нет ответа";
+                else if (MailActions.Error(answer) is { Length: > 0 } err) bad[h] = err;
+            }
+            catch (Exception ex) { bad[h] = MailSearch.Why(ex); }
+            progress?.Invoke($"копии писем: {++done} из {hits.Count}");
+        }
+        return bad;
+    }
+
     /// <summary>note — дописать в конец письма, что и когда убрано.</summary>
     public static async Task<List<MailAttachmentResult>> Delete(MailServer server, IReadOnlyList<MailAttachment> chosen, bool note, Action<string>? progress, CancellationToken ct)
     {

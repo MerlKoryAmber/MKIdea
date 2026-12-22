@@ -21,12 +21,13 @@ public static class MailSearch
         Action<string>? progress, Action<IReadOnlyList<MailHit>>? found, CancellationToken ct)
     {
         if (q.Problem() is { } bad) throw new InvalidOperationException(bad);
-        var report = new MailReport { Server = new Uri(server.Url).Host, Account = server.User, Scope = scope, Query = q, Requested = boxes.Count };
+        var report = new MailReport { Server = new Uri(server.Url).Host, Account = server.Account, Scope = scope, Query = q, Requested = boxes.Count };
         using var ews = new EwsClient(server);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var hits = new ConcurrentBag<MailHit>();
         var results = new ConcurrentBag<MailBoxResult>();
         int total = 0, done = 0;
+        EwsException? fatal = null;
         try
         {
             await System.Threading.Tasks.Parallel.ForEachAsync(boxes, new ParallelOptions { MaxDegreeOfParallelism = Parallel, CancellationToken = stop.Token }, async (box, token) =>
@@ -50,7 +51,13 @@ public static class MailSearch
                     }, token);
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { notes.Add("поиск остановлен — ящик проверен не полностью"); }
-                catch (EwsException ex) when (ex.Code is "Unauthorized" or "Redirect" || ex.Code.StartsWith("Http", StringComparison.Ordinal)) { stop.Cancel(); throw; }
+                catch (EwsException ex) when (ex.Code is "Unauthorized" or "Redirect" || ex.Code.StartsWith("Http", StringComparison.Ordinal))
+                {
+                    // дальше идти нет смысла; причину запоминаем — отмена соседних запросов её бы заслонила
+                    Interlocked.CompareExchange(ref fatal, ex, null);
+                    stop.Cancel();
+                    return;
+                }
                 catch (Exception ex) { error = Why(ex); }
                 foreach (var h in mine) hits.Add(h);
                 results.Add(new MailBoxResult(box, mine.Count, mine.Sum(h => h.Size), error, string.Join("; ", notes)));
@@ -59,9 +66,11 @@ public static class MailSearch
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
         report.Cancelled = ct.IsCancellationRequested;
+        // ни один ящик не проверен — это ошибка подключения, а не «писем нет»
+        if (fatal is not null && !results.Any(r => r.Error.Length == 0 && r.Notes.Length == 0)) throw fatal;
         // ящики, до которых не дошла очередь, в отчёте должны быть видны как непроверенные
         var seen = results.Select(r => r.Box.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var b in boxes.Where(b => !seen.Contains(b.Address))) results.Add(new MailBoxResult(b, 0, 0, "не проверялся: поиск остановлен раньше", ""));
+        foreach (var b in boxes.Where(b => !seen.Contains(b.Address))) results.Add(new MailBoxResult(b, 0, 0, fatal is null ? "не проверялся: поиск остановлен раньше" : "не проверялся: " + fatal.Message, ""));
         report.Boxes.AddRange(results.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
         report.Hits.AddRange(hits.OrderByDescending(h => h.Received));
         report.FinishedAt = DateTime.Now;
