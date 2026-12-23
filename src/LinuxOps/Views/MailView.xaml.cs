@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Media;
+using LinuxOps.Services.Mail;
 using LinuxOps.ViewModels;
 
 namespace LinuxOps.Views;
@@ -14,7 +17,9 @@ public partial class MailView : UserControl
         DataContextChanged += (_, e) =>
         {
             if (e.OldValue is MailViewModel old) old.PropertyChanged -= Sync;
-            if (e.NewValue is MailViewModel vm) vm.PropertyChanged += Sync;
+            if (e.NewValue is not MailViewModel vm) return;
+            vm.PropertyChanged += Sync;
+            ShowLetter(vm.Details);
         };
     }
 
@@ -27,7 +32,32 @@ public partial class MailView : UserControl
             case nameof(MailViewModel.AllChecked): AllBox.IsChecked = vm.AllChecked; break;
             case nameof(MailViewModel.NotBusy): AllBox.IsEnabled = vm.NotBusy; break;
             case nameof(MailViewModel.HasStates): StateColumn.Width = vm.HasStates ? 170 : 0; break;
+            case nameof(MailViewModel.HasFound): FoundColumn.Width = vm.HasFound ? 170 : 0; break;
+            case nameof(MailViewModel.Details): ShowLetter(vm.Details); break;
         }
+    }
+
+    // жёлтый маркер с тёмным текстом читается в обеих темах
+    private static readonly Brush MarkBack = Frozen(0xFF, 0xD5, 0x4A), MarkText = Frozen(0x1B, 0x1B, 0x1B);
+    private static Brush Frozen(byte r, byte g, byte b) { var x = new SolidColorBrush(Color.FromRgb(r, g, b)); x.Freeze(); return x; }
+
+    private void ShowLetter(IReadOnlyList<MailSpan> spans)
+    {
+        var p = new Paragraph { Margin = new Thickness(0) };
+        foreach (var s in spans)
+        {
+            var run = new Run(s.Text);
+            if (s.Mark) (run.Background, run.Foreground) = (MarkBack, MarkText);
+            p.Inlines.Add(run);
+        }
+        Letter.BeginChange();
+        Letter.Document.Blocks.Clear();
+        Letter.Document.Blocks.Add(p);
+        Letter.EndChange();
+        Letter.ScrollToHome();
+        // первое найденное слово ниже видимой части — прокрутить к нему
+        if (p.Inlines.OfType<Run>().FirstOrDefault(r => ReferenceEquals(r.Background, MarkBack)) is { } first)
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => first.BringIntoView());
     }
 
     private void AllBox_Changed(object sender, RoutedEventArgs e) => ((MailViewModel)DataContext).AllChecked = AllBox.IsChecked == true;

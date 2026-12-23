@@ -107,15 +107,16 @@ public static class MailSearch
         // «Искать везде»: имён вложений Exchange по условию не находит — вторым проходом смотрим письма с вложениями; найденное дважды берём один раз
         var anywhere = q.Terms(q.Anywhere);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        var files = new Dictionary<(Folder, string), HashSet<string>>();
+        var files = new Dictionary<(Folder, string, bool), HashSet<string>>();
         await Pass(q, []);
         if (anywhere.Length > 0) await Pass(q with { Anywhere = "", HasAttachments = true }, anywhere);
 
-        // какие письма папки содержат фразу внутри вложений: спрашиваем индекс, только если такая фраза есть, и один раз на папку
-        async Task<HashSet<string>> InFiles(Folder folder, string phrases)
+        // какие письма папки содержат фразу внутри вложений: спрашиваем индекс, только если такая фраза есть, и один раз на папку.
+        // label — только чтобы назвать найденное слово: сбой такого вопроса на полноту поиска не влияет
+        async Task<HashSet<string>> InFiles(Folder folder, string phrases, bool label)
         {
-            if (files.TryGetValue((folder, phrases), out var ids)) return ids;
-            files[(folder, phrases)] = ids = new(StringComparer.Ordinal);
+            if (files.TryGetValue((folder, phrases, label), out var ids)) return ids;
+            files[(folder, phrases, label)] = ids = new(StringComparer.Ordinal);
             try
             {
                 for (var offset = 0; ;)
@@ -129,7 +130,7 @@ public static class MailSearch
                     if (page.Count == 0 || (string?)r.Descendants(M + "RootFolder").FirstOrDefault()?.Attribute("IncludesLastItemInRange") != "false") return ids;
                 }
             }
-            catch (EwsException ex) { notes.Add($"папка «{folder.Path}»: фразы внутри вложений не проверены — {ex.Message}"); return ids; }
+            catch (EwsException ex) { if (!label) notes.Add($"папка «{folder.Path}»: фразы внутри вложений не проверены — {ex.Message}"); return ids; }
         }
 
         async Task Pass(MailQuery pass, string[][] names)
@@ -157,8 +158,10 @@ public static class MailSearch
                         }
                         var root = a.Element(M + "RootFolder");
                         var page = root?.Element(T + "Items")?.Elements().Select(e => Hit(e, box.Address, left[i])).Where(h => !seen.Contains(h.Id)).ToList() ?? [];
-                        if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.ChecksPhrases || pass.HasWords && page.Any(h => h.HasAttachments)))
-                            page = await Refine(ews, box.Address, page, pass, names, notes, w => InFiles(left[i], w), ct);
+                        if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.HasWords))
+                            page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), ct);
+                        else if (q.ShowsFound)
+                            page = page.Select(h => h with { Found = MailMatch.Found(q, Known(h), [], false) }).ToList();
                         foreach (var h in page) seen.Add(h.Id);
                         if (page.Count > 0) add(page);
                         ct.ThrowIfCancellationRequested();
@@ -263,12 +266,15 @@ public static class MailSearch
         };
     }
 
-    /// <summary>Отбор по адресам получателей и именам вложений: читаем их у кандидатов, прошедших остальные условия.</summary>
-    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, string[][] alsoNames, List<string> notes, Func<string, Task<HashSet<string>>> inFiles, CancellationToken ct)
+    private static MailMatch.Parts Known(MailHit h) => new(h.Subject, h.SenderText, [h.To], [], null);
+
+    /// <summary>Отбор по адресам получателей и именам вложений: читаем их у кандидатов, прошедших остальные условия. full — условия целиком: по ним называем найденное слово.</summary>
+    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, MailQuery full, string[][] alsoNames, List<string> notes, Func<string, bool, Task<HashSet<string>>> inFiles, CancellationToken ct)
     {
         var rcpt = MailQuery.Split(q.Recipient);
         var att = MailQuery.Split(q.Attachment);
         var result = new List<MailHit>();
+        var words = full.List(full.Anywhere).Concat(full.List(full.Text)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var bodies = q.HasWords; // текст нужен, чтобы сверить фразу и понять, в письме слово или в файле
         string[] wanted = ["message:ToRecipients", "message:CcRecipients", "message:BccRecipients", "item:Attachments", .. bodies ? new[] { "message:Sender", "item:Body" } : []];
         foreach (var chunk in page.Chunk(bodies ? ItemsWithBody : ItemsPerGet))
@@ -280,28 +286,39 @@ public static class MailSearch
             for (var i = 0; i < chunk.Length; i++)
             {
                 var item = i < answers.Count ? answers[i].Element(M + "Items")?.Elements().FirstOrDefault() : null;
+                if (item is null && rcpt.Length + att.Length + alsoNames.Length == 0 && !q.ChecksPhrases && !chunk[i].HasAttachments)
+                {
+                    // Exchange условие уже проверил, текст нужен был только для «Найдено»
+                    result.Add(chunk[i] with { Found = MailMatch.Found(full, Known(chunk[i]), [], false) });
+                    continue;
+                }
                 if (item is null) { notes.Add($"письмо «{chunk[i].SubjectText}» от {chunk[i].ReceivedText} не прочитано — условия не сверены, в результат не попало"); continue; }
                 var people = People(item, "ToRecipients").Concat(People(item, "CcRecipients")).Concat(People(item, "BccRecipients")).ToList();
                 var names = AttachmentNames(item);
                 if (rcpt.Length > 0 && !rcpt.Any(w => people.Any(p => p.Contains(w, StringComparison.OrdinalIgnoreCase)))) continue;
                 if (att.Length > 0 && !att.Any(w => names.Any(n => MailQuery.NameMatches(n, w)))) continue;
                 var inFile = false;
-                if (bodies)
+                var body = bodies ? (string?)item.Element(T + "Body") ?? "" : null;
+                if (body is not null)
                 {
-                    var body = (string?)item.Element(T + "Body") ?? "";
                     var around = string.Join("\n", people.Concat(names).Append(chunk[i].Subject).Append(chunk[i].SenderText).Concat(People(item, "Sender")));
                     var fits = true;
-                    foreach (var (words, fields) in new[] { (q.Text, ""), (q.Anywhere, around) })
+                    foreach (var (field, fields) in new[] { (q.Text, ""), (q.Anywhere, around) })
                     {
-                        if (q.Visible(words, fields, body)) continue;
+                        if (q.Visible(field, fields, body)) continue;
                         inFile |= chunk[i].HasAttachments;
                         // отдельным словам Exchange верим, порядок слов фразы подтверждает индекс вложений
-                        if (q.IsPhrase(words) && !(chunk[i].HasAttachments && (await inFiles(words)).Contains(chunk[i].Id))) { fits = false; break; }
+                        if (q.IsPhrase(field) && !(chunk[i].HasAttachments && (await inFiles(field, false)).Contains(chunk[i].Id))) { fits = false; break; }
                     }
                     if (!fits) continue;
                 }
                 if (alsoNames.Length > 0 && !alsoNames.Any(set => set.All(w => names.Any(n => MailQuery.NameMatches(n, w))))) continue;
-                result.Add(chunk[i] with { InFile = inFile, Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
+                var parts = new MailMatch.Parts(chunk[i].Subject, string.Join("\n", People(item, "Sender").Prepend(chunk[i].SenderText)), people, names, body);
+                var inside = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (body is not null && chunk[i].HasAttachments && (inFile || words.Count > 1))
+                    foreach (var w in MailMatch.Hidden(full, parts))
+                        if (words.Count == 1 || w.Any(char.IsLetterOrDigit) && (await inFiles(w, true)).Contains(chunk[i].Id)) inside.Add(w);
+                result.Add(chunk[i] with { InFile = inFile, Found = MailMatch.Found(full, parts, inside, inFile && inside.Count == 0), Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
             }
         }
         return result;

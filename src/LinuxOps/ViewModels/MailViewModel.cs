@@ -24,6 +24,9 @@ public partial class MailRow(MailHit hit, Action changed) : ObservableObject
     public bool Deleted => hit.State.StartsWith(DeletedPrefix, StringComparison.Ordinal);
     /// <summary>Вложения письма изменились — перечитать ячейки.</summary>
     public void Refresh() => OnPropertyChanged(nameof(Hit));
+    /// <summary>Прочитанный текст письма; ReadError — почему не прочитан.</summary>
+    public MailContent? Content { get; set; }
+    public string ReadError { get; set; } = "";
     public const string DeletedPrefix = "удалено";
     partial void OnIsCheckedChanged(bool value)
     {
@@ -41,7 +44,9 @@ public partial class MailViewModel : ObservableObject
     private CancellationTokenSource? _cts;
     private MailReport? _report;
     private MailServer _server = MailServer.Empty; // где нашли, там и действуем, даже если подключение сменили
-    private bool _applying;
+    private bool _applying, _periodSets;
+    private MailQuery _shown = new(); // условия показанного поиска: поля слева могли уже поправить
+    private CancellationTokenSource? _reading;
     private string _queryName = "";
 
     public Func<Window?>? Owner { get; set; }
@@ -87,18 +92,17 @@ public partial class MailViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyText), nameof(NotBusy))]
-    [NotifyCanExecuteChangedFor(nameof(SearchCommand), nameof(StopCommand), nameof(ReportCommand), nameof(ConnectCommand), nameof(OpenTextCommand),
+    [NotifyCanExecuteChangedFor(nameof(SearchCommand), nameof(StopCommand), nameof(ReportCommand), nameof(ConnectCommand),
         nameof(TrackCommand), nameof(ExportPstCommand), nameof(ExportEmlCommand), nameof(DeleteCommand), nameof(DeleteAttachmentsCommand))]
     private bool busy;
     [ObservableProperty] private string status = "";
     [ObservableProperty] private string summary = "";
     [ObservableProperty] private string problems = "";
     [ObservableProperty] private string connection = "";
-    [ObservableProperty] private string details = "";
+    /// <summary>Выбранное письмо: сведения и текст, искомые слова отмечены.</summary>
+    [ObservableProperty] private IReadOnlyList<MailSpan> details = [];
 
-    [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(OpenTextCommand))]
-    private MailRow? selected;
+    [ObservableProperty] private MailRow? selected;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CheckedText))]
@@ -106,6 +110,7 @@ public partial class MailViewModel : ObservableObject
     private int checkedCount;
     [ObservableProperty] private bool allChecked;
     [ObservableProperty] private bool hasStates;
+    [ObservableProperty] private bool hasFound;
 
     public ObservableCollection<MailSavedQuery> Queries { get; } = new();
     [ObservableProperty]
@@ -130,11 +135,22 @@ public partial class MailViewModel : ObservableObject
     partial void OnPeriodChanged(MailPeriod? value)
     {
         if (value is null) return;
+        _periodSets = true;
         DateTo = "";
         DateFrom = value.Days is { } d ? DateTime.Today.AddDays(-d).ToString("dd.MM.yyyy") : "";
+        _periodSets = false;
     }
 
-    partial void OnSelectedChanged(MailRow? value) => ShowDetails();
+    // даты вписали руками — «30 дней» рядом с ними вводило бы в заблуждение
+    partial void OnDateFromChanged(string value) => OwnDates();
+    partial void OnDateToChanged(string value) => OwnDates();
+    private void OwnDates() { if (!_applying && !_periodSets) Period = null; }
+
+    partial void OnSelectedChanged(MailRow? value)
+    {
+        ShowDetails();
+        _ = ReadText();
+    }
 
     partial void OnAllCheckedChanged(bool value)
     {
@@ -237,13 +253,66 @@ public partial class MailViewModel : ObservableObject
         Connection = s.Ready ? $"{new Uri(s.Url).Host}, учётка {s.Account}" : "Подключение не настроено";
     }
 
-    private void ShowDetails() => Details = Selected?.Hit is not { } h ? "Выберите письмо в списке."
-        : $"Тема: {h.SubjectText}\nОт: {h.SenderText}\nКому: {h.To}\nПолучено: {h.ReceivedText}, {h.SizeText}\nЯщик: {h.Mailbox}, {h.Place}"
-          + (h.Attachments.Length > 0 ? $"\nВложения: {h.Attachments}" : h.HasAttachments ? "\nЕсть вложения" : "") + (h.InFile ? "\nИскомые слова — внутри вложения, в самом письме их нет" : "") + $"\nMessage-ID: {h.MessageId}" + (h.State.Length > 0 ? $"\n\nСделано: {h.State}" : "");
+    private const int MaxShown = 200_000; // длиннее — окно заметно тормозит
+
+    private void ShowDetails()
+    {
+        if (Selected is not { } row) { Details = [new("Выберите письмо в списке.", false)]; return; }
+        var (h, c, q) = (row.Hit, row.Content, _shown);
+        var all = new List<MailSpan>();
+        var any = q.List(q.Anywhere);
+        void Line(string name, string value, IEnumerable<string> words)
+        {
+            if (value.Length == 0) return;
+            all.Add(new((all.Count > 0 ? "\n" : "") + name + ": ", false));
+            all.AddRange(MailMatch.Mark(value, words.Concat(any)));
+        }
+        void Plain(string name, string value) { if (value.Length > 0) all.Add(new((all.Count > 0 ? "\n" : "") + name + ": " + value, false)); }
+        Plain("Сделано", h.State);
+        Plain("Найдено", h.Found);
+        Line("Тема", h.SubjectText, MailQuery.Split(q.Subject));
+        Line("От", h.SenderText, MailQuery.Split(q.Sender));
+        Line("Кому", c?.To ?? h.To, MailQuery.Split(q.Recipient));
+        Line("Копия", c?.Cc ?? "", MailQuery.Split(q.Recipient));
+        Line("Вложения", c is not null ? string.Join("; ", c.Attachments) : h.Attachments, MailQuery.Split(q.Attachment));
+        Plain("Получено", $"{h.ReceivedText}, {h.SizeText}, ящик {h.Mailbox}, {h.Place}");
+        all.Add(new("\n\n", false));
+        if (c is null) all.Add(new(row.ReadError.Length > 0 ? "Текст не прочитан: " + row.ReadError : row.Deleted ? "Письмо удалено." : "Читаю текст…", false));
+        else if (c.Body.Length == 0) all.Add(new("Текста в письме нет.", false));
+        else
+        {
+            all.AddRange(MailMatch.Mark(c.Body.Length > MaxShown ? c.Body[..MaxShown] : c.Body, any.Concat(q.List(q.Text)), fromStart: true));
+            if (c.Body.Length > MaxShown) all.Add(new($"\n\n… показано начало: {MaxShown:N0} знаков из {c.Body.Length:N0}. Целиком — «В .eml…».", false));
+        }
+        if (h.MessageId.Length > 0) all.Add(new("\n\nMessage-ID: " + h.MessageId, false));
+        Details = all;
+    }
+
+    /// <summary>Текст выбранного письма — сразу, без кнопки. Пауза — чтобы при листании стрелками не читать и не писать в History каждое письмо.</summary>
+    private async Task ReadText()
+    {
+        _reading?.Cancel();
+        if (Selected is not { Content: null, Deleted: false } row) return;
+        using var cts = new CancellationTokenSource();
+        _reading = cts;
+        var (server, h) = (_server, row.Hit);
+        row.ReadError = "";
+        try
+        {
+            await Task.Delay(250, cts.Token);
+            var c = await Task.Run(() => MailSearch.Open(server, h, cts.Token), cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
+            row.Content = c with { Body = System.Text.RegularExpressions.Regex.Replace(c.Body.Replace("\r\n", "\n"), @"\n([ \t\u00A0]*\n){2,}", "\n\n") };
+            Log("Mail: просмотр письма", "OK", $"{h.Mailbox}: {h.SubjectText}", $"От: {h.SenderText}\nПолучено: {h.ReceivedText}\nMessage-ID: {h.MessageId}");
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }
+        catch (Exception ex) { row.ReadError = MailSearch.Why(ex); }
+        finally { if (ReferenceEquals(_reading, cts)) _reading = null; }
+        if (ReferenceEquals(Selected, row)) ShowDetails();
+    }
 
     public bool NotBusy => !Busy;
     private bool CanReport => !Busy && _report is not null;
-    private bool CanOpenText => !Busy && Selected is { Deleted: false };
     private bool CanAct => !Busy && CheckedCount > 0;
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
@@ -298,6 +367,9 @@ public partial class MailViewModel : ObservableObject
         HasStates = false;
         CountChecked();
         Selected = null;
+        _server = server;
+        _shown = q;
+        HasFound = q.ShowsFound;
         Summary = Problems = "";
         Status = "Список ящиков…";
         _cts = new CancellationTokenSource();
@@ -314,10 +386,12 @@ public partial class MailViewModel : ObservableObject
                 m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) Status = m; }),
                 part => ui.BeginInvoke(() => { if (Busy) Show(part); }), token));
             _report = report;
-            _server = server;
+            // письмо, которое открыли, пока шёл поиск, остаётся открытым и второй раз не читается
+            var (open, read) = (Selected?.Hit.Id, Hits.Where(r => r.Content is not null).ToList());
             Hits.Clear();
             Show(report.Hits);
-            Selected = Hits.FirstOrDefault();
+            foreach (var r in read) if (Hits.FirstOrDefault(x => x.Hit.Id == r.Hit.Id) is { } same) same.Content = r.Content;
+            Selected = Hits.FirstOrDefault(r => r.Hit.Id == open) ?? Hits.FirstOrDefault();
             Summary = report.Summary;
             Problems = report.ProblemsText;
             Log("Mail: поиск", report.Boxes.All(b => b.Complete) && !report.Truncated ? "OK" : "WARN", report.Summary, $"Где: {where}\nУсловия: {q.Describe()}\nУчётка: {server.Account}\n{report.ProblemsText}");
@@ -336,31 +410,6 @@ public partial class MailViewModel : ObservableObject
             _cts.Dispose();
             _cts = null;
             OnPropertyChanged(nameof(EmptyText));
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanOpenText))]
-    private async Task OpenText()
-    {
-        if (Selected?.Hit is not { } h) return;
-        Busy = true;
-        Status = "Читаю письмо…";
-        _cts = new CancellationTokenSource();
-        try
-        {
-            var c = await MailSearch.Open(_server, h, _cts.Token);
-            Log("Mail: просмотр письма", "OK", $"{h.Mailbox}: {h.SubjectText}", $"От: {h.SenderText}\nПолучено: {h.ReceivedText}\nMessage-ID: {h.MessageId}");
-            Details = $"Тема: {c.Subject}\nОт: {c.From}\nКому: {c.To}" + (c.Cc.Length > 0 ? $"\nКопия: {c.Cc}" : "")
-                + (c.Attachments.Count > 0 ? $"\nВложения: {string.Join("; ", c.Attachments)}" : "") + $"\n\n{c.Body}";
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) { AppDialog.Info(OwnerWin(), "Письмо не прочитано: " + MailSearch.Why(ex), "Mail"); }
-        finally
-        {
-            Busy = false;
-            Status = "";
-            _cts.Dispose();
-            _cts = null;
         }
     }
 
@@ -435,7 +484,7 @@ public partial class MailViewModel : ObservableObject
             _cts.Dispose();
             _cts = null;
             ShowDetails();
-            OpenTextCommand.NotifyCanExecuteChanged();
+            _ = ReadText();
         }
     }
 
@@ -535,6 +584,7 @@ public partial class MailViewModel : ObservableObject
                 row.Hit.HasAttachments = left.Any(f => !f.Inline);
                 row.State = (gone.Count > 0 ? "убраны вложения: " + string.Join("; ", gone.Select(f => f.Name)) + (folder.Length > 0 ? ", есть копия" : "") : "")
                     + (gone.Count > 0 && gone.Count < mine.Count ? "; " : "") + (gone.Count < mine.Count ? "вложения не убраны: " + mine.First(r => r.Error.Length > 0).Error : "");
+                row.Content = null; // состав вложений и текст изменились
                 row.Refresh();
             }
             var failed = results.Where(r => r.Error.Length > 0).ToList();

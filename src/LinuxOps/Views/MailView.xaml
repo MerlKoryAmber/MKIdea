@@ -126,8 +126,6 @@
                          ToolTip="{Binding Status}" AutomationProperties.AutomationId="MailStatus"/>
             </DockPanel>
             <WrapPanel Margin="0,8,0,0">
-              <Button Content="Показать текст" Style="{StaticResource Btn}" Height="28" MinWidth="120" Margin="0,0,6,0" Command="{Binding OpenTextCommand}"
-                      AutomationProperties.AutomationId="MailOpen" ToolTip="Прочитать выбранное письмо. Просмотр пишется в History, письмо не помечается прочитанным"/>
               <Button Content="Кому пришло…" Style="{StaticResource Btn}" Height="28" MinWidth="110" Margin="0,0,6,0" Command="{Binding TrackCommand}"
                       AutomationProperties.AutomationId="MailTrack" ToolTip="Журнал доставки по выбранному письму: кому доставлено, кому нет и почему"/>
               <Button Content="В .eml…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportEmlCommand}"
@@ -157,9 +155,9 @@
         </StackPanel>
         <Grid>
           <Grid.RowDefinitions>
-            <RowDefinition Height="*"/>
+            <RowDefinition Height="*" MinHeight="90"/>
             <RowDefinition Height="6"/>
-            <RowDefinition Height="190" MinHeight="60"/>
+            <RowDefinition Height="*" MinHeight="90"/>
           </Grid.RowDefinitions>
           <ListView ItemsSource="{Binding Hits}" SelectedItem="{Binding Selected, Mode=TwoWay}" Margin="8,0" Background="Transparent" BorderThickness="0"
                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MailHits">
@@ -179,9 +177,14 @@
                 </GridViewColumn>
                 <GridViewColumn x:Name="StateColumn" Header="Сделано" Width="0" DisplayMemberBinding="{Binding State}"/>
                 <GridViewColumn Header="Получено" Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"/>
-                <GridViewColumn Header="Ящик" Width="140" DisplayMemberBinding="{Binding Hit.Mailbox}"/>
-                <GridViewColumn Header="Отправитель" Width="165" DisplayMemberBinding="{Binding Hit.SenderText}"/>
-                <GridViewColumn Header="Тема" Width="173" DisplayMemberBinding="{Binding Hit.SubjectText}"/>
+                <GridViewColumn Header="Ящик" Width="130" DisplayMemberBinding="{Binding Hit.Mailbox}"/>
+                <GridViewColumn Header="Отправитель" Width="135" DisplayMemberBinding="{Binding Hit.SenderText}"/>
+                <GridViewColumn Header="Тема" Width="150" DisplayMemberBinding="{Binding Hit.SubjectText}"/>
+                <GridViewColumn x:Name="FoundColumn" Header="Найдено" Width="0">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.Found}" ToolTip="{Binding Hit.Found}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
                 <GridViewColumn Header="Папка" Width="90" DisplayMemberBinding="{Binding Hit.Place}"/>
                 <GridViewColumn Header="Размер" Width="58" DisplayMemberBinding="{Binding Hit.SizeText}"/>
                 <GridViewColumn Header="Влож." Width="66" DisplayMemberBinding="{Binding Hit.AttachText}"/>
@@ -189,8 +192,10 @@
             </ListView.View>
           </ListView>
           <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="Transparent"/>
-          <TextBox Grid.Row="2" Text="{Binding Details, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Margin="8,0,8,8"
-                   VerticalContentAlignment="Top" AutomationProperties.AutomationId="MailDetails" AutomationProperties.Name="Письмо"/>
+          <!-- текст письма с подсветкой: просмотр пишется в History, письмо не помечается прочитанным -->
+          <RichTextBox x:Name="Letter" Grid.Row="2" IsReadOnly="True" IsUndoEnabled="False" VerticalScrollBarVisibility="Auto" Margin="8,0,8,8" Padding="6,4"
+                       Background="Transparent" Foreground="{DynamicResource TextBrush}" BorderBrush="{DynamicResource LineBrush}" FontSize="13"
+                       AutomationProperties.AutomationId="MailDetails" AutomationProperties.Name="Письмо"/>
         </Grid>
       </DockPanel>
     </Border>

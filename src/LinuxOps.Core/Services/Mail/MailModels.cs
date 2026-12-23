@@ -36,32 +36,28 @@ public sealed record MailQuery
     internal string[][] Terms(string s) => Words == MailWords.Phrase ? Split(s).Select(p => new[] { p }).ToArray()
         : Split(s).Select(p => p.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).SelectMany(w => Words == MailWords.All ? [w] : w.Select(x => new[] { x })).ToArray();
 
+    /// <summary>Искомые слова и фразы поля по одному — для столбца «Найдено» и подсветки.</summary>
+    public IReadOnlyList<string> List(string s) => Terms(s).SelectMany(x => x).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    /// <summary>В условиях есть слова — есть что показать в «Найдено».</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowsFound => new[] { Anywhere, Text, Subject, Sender, Recipient, Attachment }.Any(s => Split(s).Length > 0);
+
     /// <summary>Exchange находит все слова фразы, но порядок в тексте письма не соблюдает — фразы из нескольких слов сверяем сами.</summary>
-    internal bool IsPhrase(string s) => Words == MailWords.Phrase && Split(s).Any(p => Flat(p).Trim().Contains(' '));
+    internal bool IsPhrase(string s) => Words == MailWords.Phrase && Split(s).Any(p => MailMatch.Flat(p).Trim().Contains(' '));
     internal bool ChecksPhrases => IsPhrase(Anywhere) || IsPhrase(Text);
     internal bool HasWords => Split(Anywhere).Length + Split(Text).Length > 0;
 
     /// <summary>Слова видны в самом письме: body — с начала слова; fields (тема, адреса, имена вложений) — любая часть, для «Искать везде». Нет — значит, нашлись внутри вложения.</summary>
     internal bool Visible(string words, string fields, string body)
     {
-        var (f, b) = (Flat(fields), Flat(body));
-        bool In(string s) => Flat(s).TrimEnd() is var p && (b.Contains(p, StringComparison.Ordinal) || f.Contains(p.TrimStart(), StringComparison.Ordinal));
+        var (f, b) = (MailMatch.Flat(fields), MailMatch.Flat(body));
+        bool In(string s) => MailMatch.Flat(s).TrimEnd() is var p && (b.Contains(p, StringComparison.Ordinal) || f.Contains(p.TrimStart(), StringComparison.Ordinal));
         return Terms(words) is not { Length: > 0 } sets || sets.Any(set => set.All(In));
     }
 
     /// <summary>Запрос к индексу Exchange: фраза подряд внутри вложений. Только буквы, цифры и пробелы — оператором запроса введённое не станет.</summary>
     internal static string FilesQuery(string phrases) => "attachment:(" + string.Join(" OR ", Split(phrases).Select(p =>
         "\"" + string.Join(' ', new string(p.Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries)) + "\"").Where(p => p.Length > 2)) + ")";
-
-    /// <summary>Для сравнения: строчные буквы, «ё» как «е», знаки и переносы — один пробел, пробел в начале.</summary>
-    private static string Flat(string s)
-    {
-        var sb = new System.Text.StringBuilder(" ", s.Length + 2);
-        foreach (var c in s)
-            if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c) is 'ё' ? 'е' : char.ToLowerInvariant(c));
-            else if (sb[^1] != ' ') sb.Append(' ');
-        return sb.ToString();
-    }
 
     public static string[] Split(string s) => s.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
@@ -130,6 +126,8 @@ public sealed record MailHit
     public string MessageId { get; init; } = "";
     /// <summary>Искомые слова — внутри вложения, в самом письме их нет.</summary>
     public bool InFile { get; init; }
+    /// <summary>Какое слово нашлось и где: «Moose — в файле; Jely Fish — тема, текст».</summary>
+    public string Found { get; init; } = "";
 
     /// <summary>Что с письмом сделали из LinuxOps — в список и отчёт.</summary>
     public string State { get; set; } = "";

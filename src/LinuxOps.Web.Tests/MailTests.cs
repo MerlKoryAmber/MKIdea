@@ -225,6 +225,41 @@ public class MailTests
         Assert.True(new MailQuery().Visible("", "", ""));
     }
 
+    private static readonly MailMatch.Parts Letter = new("Экспресс-обзор", "Анна <anna@corp.ru>", ["Олег <oleg@corp.ru>"], ["moose-план.pdf"], "Жёлтая Jely, fish и заговор");
+
+    [Theory]
+    [InlineData("Moose;Jely Fish", MailWords.Phrase, "", "Moose — имя вложения; Jely Fish — текст")]
+    [InlineData("обзор;договор", MailWords.Phrase, "договор", "обзор — тема; договор — в файле")]
+    [InlineData("говор;anna", MailWords.Phrase, "", "anna — отправитель")] // в тексте — только с начала слова
+    [InlineData("желтая обзор", MailWords.Any, "", "желтая — текст; обзор — тема")]
+    [InlineData("бюджет;анна", MailWords.Phrase, "бюджет", "бюджет — в файле; анна — отправитель")]
+    [InlineData("нигде", MailWords.Phrase, "", "нигде")]
+    public void Found_NamesWordAndPlace(string anywhere, MailWords mode, string inFile, string expected) =>
+        Assert.Equal(expected, MailMatch.Found(new() { Anywhere = anywhere, Words = mode }, Letter, inFile.Split('|', StringSplitOptions.RemoveEmptyEntries), false));
+
+    [Fact]
+    public void Found_OwnFields_AndUnknownWordInFile()
+    {
+        Assert.Equal("*.pdf — имя вложения; oleg — получатель", string.Join("; ", MailMatch.Found(new() { Attachment = "*.pdf;*.exe", Recipient = "ivan;oleg" }, Letter, [], false).Split("; ").Order()));
+        Assert.Equal(MailMatch.FileUnknown, MailMatch.Found(new() { Anywhere = "лось;медуза" }, Letter, [], true));
+        Assert.Equal(["лось"], MailMatch.Hidden(new() { Anywhere = "moose;лось", Text = "jely" }, Letter));
+        Assert.False(new MailQuery { From = DateTime.Today }.ShowsFound);
+    }
+
+    [Theory]
+    [InlineData("Прошу СРОЧНО\r\nсогласовать, срочное", "срочно согласовать|срочно", true, "Прошу [СРОЧНО\r\nсогласовать], [срочно]е")]
+    [InlineData("заговор и договор", "говор", true, "заговор и договор")]
+    [InlineData("заговор и договор", "говор", false, "за[говор] и до[говор]")]
+    [InlineData("Ёлка (10:15)", "елка|10:15", true, "[Ёлка] ([10:15])")]
+    [InlineData("a !!! b", "!!!", false, "a [!!!] b")]
+    [InlineData("", "a", true, "")]
+    public void Mark_HighlightsAndKeepsText(string text, string terms, bool fromStart, string expected)
+    {
+        var spans = MailMatch.Mark(text, terms.Split('|'), fromStart);
+        Assert.Equal(expected, string.Concat(spans.Select(s => s.Mark ? $"[{s.Text}]" : s.Text)));
+        Assert.Equal(text, string.Concat(spans.Select(s => s.Text)));
+    }
+
     [Fact]
     public void FilesQuery_CannotBecomeOperators() => Assert.Equal("attachment:(\"акт от 5 мая\" OR \"a subject b\")", MailQuery.FilesQuery("акт (от) 5-мая; \"a\" subject:b; ***"));
 

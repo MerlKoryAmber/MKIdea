@@ -128,7 +128,7 @@ public static class MailDialogs
         {
             root.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 4) });
             box.Height = 30;
-            box.Margin = new Thickness(0, 0, 0, 8);
+            box.Margin = new Thickness(0, 0, 0, id is "MailSetUrl" or "MailSetDc" or "MailSetBox" ? 3 : 8);
             box.VerticalContentAlignment = VerticalAlignment.Center;
             AutomationProperties.SetAutomationId(box, id);
             AutomationProperties.SetName(box, label);
@@ -144,6 +144,7 @@ public static class MailDialogs
         }
 
         var url = Add("Сервер Exchange (2019 или SE)", new TextBox { Text = saved.Url }, "MailSetUrl");
+        Note("Только имя сервера, например mail.example.ru — остальной адрес программа добавит сама. Только https.");
         var ignore = new CheckBox { Content = "Не проверять сертификат (самоподписанный)", IsChecked = saved.IgnoreCert, Margin = new Thickness(0, 0, 0, 10) };
         AutomationProperties.SetAutomationId(ignore, "MailSetIgnoreCert");
         root.Children.Add(ignore);
@@ -156,7 +157,9 @@ public static class MailDialogs
         var state = Note("");
         AutomationProperties.SetAutomationId(state, "MailSetState");
         var dc = Add("Контроллер домена (список ящиков, группы, OU)", new TextBox { Text = saved.Directory }, "MailSetDc");
+        Note("Например dc-01.example.ru. Для поиска по указанным ящикам не нужен.");
         var box = Add("Ящик для проверки", new TextBox(), "MailSetBox");
+        Note("Например user@example.ru. Писем проверка не читает.");
         var basic = new CheckBox { Content = "Exchange PowerShell: вход Basic по HTTPS (компьютер не в домене)", IsChecked = saved.ShellBasic, Margin = new Thickness(0, 0, 0, 8),
             ToolTip = "Для «Кому пришло» и PST. Без отметки — Kerberos. Для Basic он должен быть включён у каталога PowerShell на Exchange" };
         AutomationProperties.SetAutomationId(basic, "MailSetBasic");
