@@ -537,6 +537,7 @@ td .sbadge, .cve-cell .sbadge, .row > .sbadge:first-child { margin-left: 0; }
 .mail-summary { padding: 8px 12px 4px; }
 .mail-problems { max-height: 72px; overflow: auto; margin-top: 4px; }
 .mail-list { flex: 1 1 58%; margin: 0 10px; }
+.mail-list > .grid { min-width: 860px; } /* уже — прокрутка вбок: иначе «Тема» схлопывается */
 .mail-list .sbadge { margin: 0 4px 0 0; max-width: 190px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: bottom; }
 .mail-gone td { opacity: .55; }
 .mail-pages { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px; }

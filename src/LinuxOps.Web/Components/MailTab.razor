@@ -1,4 +1,4 @@
-@* Вкладка Mail (0.7.48): поиск писем Exchange. Права: искать (вкладка), читать (текст и вложения), удалять. Код — MailTab.razor.cs. *@
+@* Вкладка Mail (0.7.48; столбец «Найдено» и текст сразу — 0.7.52): поиск писем Exchange. Права: искать (вкладка), читать (текст и вложения), удалять. Код — MailTab.razor.cs. *@
 @using LinuxOps.Services.Mail
 
 <div class="page mail">
@@ -75,7 +75,6 @@
         <div class="surface-header">
             <div class="section-title">Найденные письма</div>
             <div class="wrap" style="gap:6px;margin-top:8px">
-                @if (S.Can(Perm.MailRead)) { <button class="btn sm" @onclick="OpenSelected" disabled="@(Busy || _sel is null || Gone(_sel))">Открыть письмо</button> }
                 <button class="btn sm" @onclick="Everywhere" disabled="@(Busy || _sel is not { MessageId.Length: > 0 })" title="Найти это же письмо (по Message-ID) во всех ящиках: у кого оно есть">У кого есть это письмо</button>
                 @if (S.Can(Perm.MailRead)) { <button class="btn sm" @onclick="PickZip" disabled="@(Busy || _marked.Count == 0)">Скачать вложения…</button> }
                 @if (S.Can(Perm.MailDelete))
@@ -97,7 +96,9 @@
             <table class="grid">
                 <thead><tr>
                     <th style="width:34px"><input type="checkbox" aria-label="Отметить все найденные" title="Все найденные, на всех страницах" checked="@AllMarked" @onchange="e => MarkAll((bool)e.Value!)" disabled="@(Busy || Hits.Count == 0)" /></th>
-                    <th style="width:118px">Получено</th><th style="width:17%">Ящик</th><th style="width:22%">Отправитель</th><th>Тема</th><th style="width:14%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
+                    <th style="width:118px">Получено</th><th style="width:@(ShowsFound ? 15 : 17)%">Ящик</th><th style="width:@(ShowsFound ? 15 : 22)%">Отправитель</th><th>Тема</th>
+                    @if (ShowsFound) { <th style="width:17%" title="Какое из искомых слов нашлось и где">Найдено</th> }
+                    <th style="width:@(ShowsFound ? 9 : 14)%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
                 </tr></thead>
                 <tbody>
                     @foreach (var h in Hits.Skip(_page * PageSize).Take(PageSize))
@@ -106,10 +107,11 @@
                             <td @onclick:stopPropagation="true"><input type="checkbox" aria-label="Отметить письмо" checked="@_marked.Contains(h)" disabled="@(Busy || Gone(h))" @onchange="e => Mark(h, (bool)e.Value!)" /></td>
                             <td>@h.ReceivedText</td><td title="@h.Mailbox">@h.Mailbox</td><td title="@h.SenderText">@h.SenderText</td>
                             <td title="@h.SubjectText">@if (h.State.Length > 0) { <span class="sbadge @(h.State.StartsWith("не ") ? "sev-warn" : "sev-none")" title="@h.State">@h.State</span> } @h.SubjectText</td>
+                            @if (ShowsFound) { <td title="@h.Found">@h.Found</td> }
                             <td title="@h.Place">@h.Place</td><td>@h.SizeText</td><td>@h.AttachText</td>
                         </tr>
                     }
-                    @if (Hits.Count == 0) { <tr><td colspan="8" class="muted" style="white-space:normal">@(Busy ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.")</td></tr> }
+                    @if (Hits.Count == 0) { <tr><td colspan="9" class="muted" style="white-space:normal">@(Busy ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.")</td></tr> }
                 </tbody>
             </table>
         </div>
@@ -121,34 +123,41 @@
                 <button class="btn sm" @onclick="() => _page++" disabled="@((_page + 1) * PageSize >= Hits.Count)">→</button>
             </div>
         }
-        <div class="scroll mail-detail">
+        <div class="scroll mail-detail" @ref="_detail">
             @if (_sel is { } s)
             {
                 <div class="mail-head">
-                    <div class="strong">@s.SubjectText</div>
-                    <div class="small"><span class="muted">От:</span> @s.SenderText</div>
-                    <div class="small"><span class="muted">Кому:</span> @(_open?.To is { Length: > 0 } to ? to : s.To)</div>
-                    @if (_open?.Cc is { Length: > 0 } cc) { <div class="small"><span class="muted">Копия:</span> @cc</div> }
+                    @if (s.State.Length > 0) { <div class="small strong">Сделано: @s.State</div> }
+                    <div class="strong">@Spans(Marks(s.SubjectText, _shown.Subject))</div>
+                    @if (s.Found.Length > 0) { <div class="small"><span class="muted">Найдено:</span> @s.Found</div> }
+                    <div class="small"><span class="muted">От:</span> @Spans(Marks(s.SenderText, _shown.Sender))</div>
+                    <div class="small"><span class="muted">Кому:</span> @Spans(Marks(_open?.To is { Length: > 0 } to ? to : s.To, _shown.Recipient))</div>
+                    @if (_open?.Cc is { Length: > 0 } cc) { <div class="small"><span class="muted">Копия:</span> @Spans(Marks(cc, _shown.Recipient))</div> }
                     <div class="small"><span class="muted">Получено:</span> @s.ReceivedText, @s.SizeText · @s.Mailbox, @s.Place</div>
                     @if (s.MessageId.Length > 0) { <div class="small muted">@s.MessageId</div> }
-                    @if (s.InFile) { <div class="small">Искомые слова — внутри вложения, в самом письме их нет.</div> }
-                    @if (s.State.Length > 0) { <div class="small strong">Сделано: @s.State</div> }
                 </div>
                 @if (_open is null)
                 {
-                    @if (s.Attachments.Length > 0) { <div class="small" style="margin-top:6px"><span class="muted">Вложения:</span> @s.Attachments</div> }
+                    @if (s.Attachments.Length > 0) { <div class="small" style="margin-top:6px"><span class="muted">Вложения:</span> @Spans(Marks(s.Attachments, _shown.Attachment))</div> }
+                    @if (_readError.Length > 0)
+                    {
+                        <div class="error small" style="margin-top:8px">Текст не прочитан: @_readError</div>
+                        <button class="btn sm" style="margin-top:6px" @onclick="ReadText">Повторить</button>
+                    }
+                    else if (S.Can(Perm.MailRead) && !Gone(s)) { <div class="muted small" style="margin-top:8px" role="status">Читаю текст…</div> }
                 }
                 else
                 {
                     @foreach (var a in _files)
                     {
                         <div class="mail-file" @key="a.Id">
-                            <span class="grow ell" title="@a.Name">📎 @a.Name <span class="muted small">@a.SizeText@(a.Note.Length > 0 ? " · " + a.Note : "")</span></span>
+                            <span class="grow ell" title="@a.Name">📎 @Spans(Marks(a.Name, _shown.Attachment)) <span class="muted small">@a.SizeText@(a.Note.Length > 0 ? " · " + a.Note : "")</span></span>
                             <button class="btn sm" @onclick="() => Preview(a)" disabled="@Busy">Смотреть</button>
                             <button class="btn sm" @onclick="() => Download(a)" disabled="@Busy">Скачать</button>
                         </div>
                     }
-                    <pre class="mail-body">@Cut(_open.Body)</pre>
+                    @if (_open.Body.Length == 0) { <div class="muted small" style="margin-top:12px">Текста в письме нет.</div> }
+                    else { <pre class="mail-body">@Spans(_body)</pre> }
                 }
             }
             else { <div class="muted small">Выберите письмо в списке.</div> }

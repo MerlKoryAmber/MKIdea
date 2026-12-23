@@ -68,6 +68,8 @@
                 const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
                 setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
             },
+            // письмо открыто: с начала, а если первое найденное слово в тексте ниже видимого — к нему
+            showMark: function (el) { if (!el) return; el.scrollTop = 0; const m = el.querySelector(".mail-body mark"); if (!m) return; const d = m.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom; if (d > 0) el.scrollTop = d + el.clientHeight / 2; },
             download: function (url) { const a = document.createElement("a"); a.href = url; a.download = ""; document.body.appendChild(a); a.click(); a.remove(); },
             logout: function () { document.getElementById("lo-logout")?.submit(); }
         };

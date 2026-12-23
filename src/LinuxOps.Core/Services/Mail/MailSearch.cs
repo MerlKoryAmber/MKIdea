@@ -406,8 +406,11 @@ public static class MailSearch
             new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", hit.Id)))), hit.Mailbox, ct);
         var item = r.Descendants(M + "Items").Elements().FirstOrDefault() ?? throw new EwsException("ErrorItemNotFound", "письма уже нет");
         return new MailContent(hit.SenderText, string.Join("; ", People(item, "ToRecipients")), string.Join("; ", People(item, "CcRecipients")),
-            (string?)item.Element(T + "Subject") ?? "", ((string?)item.Element(T + "Body") ?? "").Trim(), AttachmentNames(item));
+            (string?)item.Element(T + "Subject") ?? "", Tidy((string?)item.Element(T + "Body") ?? ""), AttachmentNames(item));
     }
+
+    /// <summary>Письма из HTML приходят с десятками пустых строк подряд — оставляем одну.</summary>
+    internal static string Tidy(string body) => System.Text.RegularExpressions.Regex.Replace(body.Replace("\r\n", "\n"), @"\n([ \t\u00A0]*\n){2,}", "\n\n").Trim();
 
     /// <summary>Проверка связи: вход и права на указанный ящик.</summary>
     public static async Task<string> Probe(MailServer server, string mailbox, CancellationToken ct)

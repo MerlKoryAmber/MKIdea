@@ -304,7 +304,7 @@ public partial class MailViewModel : ObservableObject
             await Task.Delay(250, cts.Token);
             var c = await Task.Run(() => MailSearch.Open(server, h, cts.Token), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
-            row.Content = c with { Body = System.Text.RegularExpressions.Regex.Replace(c.Body.Replace("\r\n", "\n"), @"\n([ \t\u00A0]*\n){2,}", "\n\n") };
+            row.Content = c;
             Log("Mail: просмотр письма", "OK", $"{h.Mailbox}: {h.SubjectText}", $"От: {h.SenderText}\nПолучено: {h.ReceivedText}\nMessage-ID: {h.MessageId}");
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }

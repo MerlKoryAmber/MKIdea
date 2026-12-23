@@ -334,4 +334,9 @@ public class MailTests
         Assert.Equal("http://mail.x/PowerShell/", s.ShellUrl);
         Assert.DoesNotContain("svc", s.ToString());
     }
+
+    [Theory]
+    [InlineData("а\r\n\r\n\r\n \u00A0\r\n\r\nб\r\n", "а\n\nб")]
+    [InlineData("а\r\nб\r\n\r\nв", "а\nб\n\nв")]
+    public void Body_ExtraEmptyLines_AreCollapsed(string body, string expected) => Assert.Equal(expected, MailSearch.Tidy(body));
 }

@@ -1,5 +1,6 @@
 using LinuxOps.Services.Mail;
 using LinuxOps.Web.Services;
+using LinuxOps.Web.Services.Auth;
 using LinuxOps.Web.Services.Files;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -61,6 +62,14 @@ public partial class MailTab : IDisposable
     private int _page;
 
     private MailContent? _open;
+    /// <summary>Условия показанного поиска: поля слева могли уже поменять.</summary>
+    private MailQuery _shown = new();
+    private readonly Dictionary<MailHit, (MailContent Content, List<MailAttachment> Files)> _texts = new(ReferenceEqualityComparer.Instance);
+    private List<MailSpan> _body = [];
+    private CancellationTokenSource? _reading;
+    private string _readError = "";
+    private ElementReference _detail;
+    private bool _toMark;
     private List<MailAttachment> _files = new();
     private MailPreviewData? _view;
     private MailAttachment? _viewFile;
@@ -73,7 +82,23 @@ public partial class MailTab : IDisposable
     private bool Gone(MailHit h) => _gone.Contains(h);
     private bool AllMarked => _marked.Count > 0 && _marked.Count == Hits.Count - _gone.Count;
     private List<MailHit> Marked() => Hits.Where(_marked.Contains).ToList();
-    private static string Cut(string s) => s.Length > MaxBody ? s[..MaxBody] + "\n\n… показано начало письма" : s;
+    private bool ShowsFound => _report is not null && _shown.ShowsFound;
+
+    /// <summary>Строка с отмеченными словами: из своего поля и из «Искать везде».</summary>
+    private List<MailSpan> Marks(string text, string field) => MailMatch.Mark(text, MailQuery.Split(field).Concat(_shown.List(_shown.Anywhere)));
+
+    private static RenderFragment Spans(List<MailSpan> list) => b =>
+    {
+        foreach (var s in list)
+            if (!s.Mark) b.AddContent(0, s.Text);
+            else
+            {
+                b.OpenElement(1, "mark");
+                b.AddAttribute(2, "class", "sess-mark");
+                b.AddContent(3, s.Text);
+                b.CloseElement();
+            }
+    };
 
     protected override void OnInitialized()
     {
@@ -114,11 +139,14 @@ public partial class MailTab : IDisposable
         var (kind, value) = (_scope, _scopeValue);
         var where = Scopes.First(s => s.Kind == kind).Title + (kind == MailDirectory.All ? "" : ": " + string.Join("; ", value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
         _report = null;
+        _texts.Clear();
         _marked.Clear();
         _gone.Clear();
         _page = 0;
         Select(null);
-        _report = await S.SearchMail(kind, value, where, _q.Query(), progress, ct);
+        var q = _q.Query();
+        _report = await S.SearchMail(kind, value, where, q, progress, ct);
+        _shown = q;
         Select(Hits.FirstOrDefault());
     });
 
@@ -196,7 +224,8 @@ public partial class MailTab : IDisposable
     private void Select(MailHit? h)
     {
         if (ReferenceEquals(h, _sel) && h is not null) return;
-        (_sel, _open, _files) = (h, null, new());
+        _sel = h;
+        _ = ReadText();
     }
 
     private void Mark(MailHit h, bool on) { if (on) _marked.Add(h); else _marked.Remove(h); }
@@ -209,11 +238,48 @@ public partial class MailTab : IDisposable
 
     // ---------- чтение и вложения ----------
 
-    private Task OpenSelected() => _sel is not { } h ? Task.CompletedTask : Run("Читаю письмо…", async (_, ct) =>
+    /// <summary>Текст выбранного письма — сразу, без кнопки. Пауза — чтобы при быстром переходе по списку не читать и не писать в аудит каждое письмо.</summary>
+    private async Task ReadText()
     {
-        var (content, files) = await S.OpenMail(h, ct);
-        if (ReferenceEquals(h, _sel)) (_open, _files) = (content, files);
-    });
+        _reading?.Cancel();
+        (_open, _files, _body, _readError) = (null, new(), [], "");
+        if (_sel is not { } h || Gone(h) || !S.Can(Perm.MailRead)) return;
+        if (!_texts.TryGetValue(h, out var text))
+        {
+            using var cts = new CancellationTokenSource();
+            _reading = cts;
+            try
+            {
+                await Task.Delay(250, cts.Token);
+                text = await S.OpenMail(h, cts.Token);
+                if (cts.IsCancellationRequested) return;
+                _texts[h] = text;
+            }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested) { return; }
+            catch (Exception ex) when (ex is InvalidOperationException or OperationCanceledException)
+            {
+                if (cts.IsCancellationRequested) return;
+                _readError = ex.Message;
+                StateHasChanged();
+                return;
+            }
+            finally { if (ReferenceEquals(_reading, cts)) _reading = null; }
+        }
+        (_open, _files) = text;
+        var body = _open.Body;
+        _body = MailMatch.Mark(body.Length > MaxBody ? body[..MaxBody] : body, _shown.List(_shown.Anywhere).Concat(_shown.List(_shown.Text)), fromStart: true);
+        if (body.Length > MaxBody) _body.Add(new("\n\n… показано начало письма", false));
+        _toMark = true;
+        StateHasChanged();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!_toMark) return;
+        _toMark = false;
+        try { await JS.InvokeVoidAsync("lo.showMark", _detail); }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException) { } // прокрутка — удобство, без неё всё видно
+    }
 
     private Task Preview(MailAttachment a) => Run("Открываю вложение…", async (_, ct) =>
     {
@@ -270,7 +336,8 @@ public partial class MailTab : IDisposable
                 h.Attachments = string.Join("; ", left.Select(f => f.Name));
                 h.HasAttachments = left.Any(f => !f.Inline);
                 h.State = string.Join("; ", new[] { gone.Count < mail.Count() ? "не убраны вложения: " + mail.First(r => r.Error.Length > 0).Error : "", gone.Count > 0 ? "убраны вложения: " + string.Join(", ", gone.Select(f => f.Name)) : "" }.Where(s => s.Length > 0));
-                if (ReferenceEquals(h, _sel)) (_open, _files) = (null, new());
+                _texts.Remove(h);
+                if (ReferenceEquals(h, _sel)) _ = ReadText();
             }
             var failed = results.Where(r => r.Error.Length > 0).ToList();
             var warned = results.Count(r => r.Warning.Length > 0);
@@ -296,7 +363,8 @@ public partial class MailTab : IDisposable
                     r.Hit.State = hard.Value ? "удалено безвозвратно" : "удалено";
                     _gone.Add(r.Hit);
                     _marked.Remove(r.Hit);
-                    if (ReferenceEquals(r.Hit, _sel)) (_open, _files) = (null, new());
+                    _texts.Remove(r.Hit);
+                    if (ReferenceEquals(r.Hit, _sel)) _ = ReadText();
                 }
             var failed = results.Where(r => r.Error.Length > 0).ToList();
             await S.Dialogs.Info($"Удалено писем: {results.Count - failed.Count} из {results.Count}." + Why(failed.Select(f => f.Error)), "Mail");
@@ -307,6 +375,7 @@ public partial class MailTab : IDisposable
     {
         _disposed = true;
         CloseView();
+        _reading?.Cancel();
         _cts?.Cancel();
     }
 }
