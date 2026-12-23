@@ -119,30 +119,38 @@ public static class MailSearch
             files[(folder, phrases, label)] = ids = new(StringComparer.Ordinal);
             try
             {
-                for (var offset = 0; ;)
+                var ranges = new Stack<(DateTime? From, DateTime? To)>([(null, null)]);
+                while (ranges.TryPop(out var x))
                 {
-                    var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly")),
-                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", 500), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
-                        new XElement(M + "ParentFolderIds", new XElement(folder.Id)), new XElement(M + "QueryString", MailQuery.FilesQuery(phrases))), box.Address, ct);
-                    var page = r.Descendants(T + "ItemId").Select(e => (string?)e.Attribute("Id") ?? "").ToList();
-                    ids.UnionWith(page);
-                    offset += page.Count;
-                    if (page.Count == 0 || (string?)r.Descendants(M + "RootFolder").FirstOrDefault()?.Attribute("IncludesLastItemInRange") != "false") return ids;
+                    var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"),
+                        new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"), new XElement(T + "AdditionalProperties", Field("item:DateTimeReceived"))),
+                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", 1000), new XAttribute("Offset", 0), new XAttribute("BasePoint", "Beginning")),
+                        new XElement(M + "ParentFolderIds", new XElement(folder.Id)), new XElement(M + "QueryString", MailQuery.FilesQuery(phrases, x.From, x.To))), box.Address, ct);
+                    ids.UnionWith(r.Descendants(T + "ItemId").Select(e => (string?)e.Attribute("Id") ?? ""));
+                    var dates = Dates(r);
+                    if (dates.Count < IndexLimit) continue;
+                    if (SplitAt(dates, x.From, x.To) is not { } mid) { if (!label) notes.Add(TooDense(folder)); continue; }
+                    ranges.Push((x.From, mid));
+                    ranges.Push((mid, x.To));
                 }
+                return ids;
             }
             catch (EwsException ex) { if (!label) notes.Add($"папка «{folder.Path}»: фразы внутри вложений не проверены — {ex.Message}"); return ids; }
         }
 
         async Task Pass(MailQuery pass, string[][] names)
         {
-            var restriction = Restriction(pass);
-            foreach (var chunk in folders.Chunk(FoldersPerCall))
+            foreach (var chunk in folders.Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null);
+
+            async Task Scan(List<Folder> left, DateTime? from, DateTime? to)
             {
-                var left = chunk.ToList();
-                for (var offset = 0; left.Count > 0; offset += PageSize)
+                var restriction = Restriction(pass, from, to);
+                var size = pass.HasWords ? IndexLimit : PageSize;
+                var dense = new List<(Folder Folder, DateTime Mid)>();
+                for (var offset = 0; left.Count > 0; offset += size)
                 {
                     var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), Shape,
-                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", PageSize), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
+                        new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", size), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
                         restriction is null ? null : new XElement(restriction),
                         new XElement(M + "SortOrder", new XElement(T + "FieldOrder", new XAttribute("Order", "Descending"), Field("item:DateTimeReceived"))),
                         new XElement(M + "ParentFolderIds", left.Select(f => new XElement(f.Id)))), box.Address, ct);
@@ -157,6 +165,12 @@ public static class MailSearch
                             continue;
                         }
                         var root = a.Element(M + "RootFolder");
+                        // ответ упёрся в предел индекса: в папке может быть больше, а Exchange об этом молчит — спрашиваем по частям
+                        if (pass.HasWords && offset == 0 && root is not null && Dates(root) is { Count: >= IndexLimit } dates)
+                        {
+                            if (SplitAt(dates, from, to) is { } mid) { dense.Add((left[i], mid)); continue; }
+                            notes.Add(TooDense(left[i]));
+                        }
                         var page = root?.Element(T + "Items")?.Elements().Select(e => Hit(e, box.Address, left[i])).Where(h => !seen.Contains(h.Id)).ToList() ?? [];
                         if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.HasWords))
                             page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), ct);
@@ -169,7 +183,12 @@ public static class MailSearch
                     }
                     left = next;
                 }
-        }
+                foreach (var (folder, mid) in dense)
+                {
+                    await Scan([folder], mid, to);
+                    await Scan([folder], from, mid);
+                }
+            }
         }
 
         async Task Extra(string root, string store)
@@ -180,6 +199,23 @@ public static class MailSearch
             catch (EwsException ex) when (root == "archiverecoverableitemsroot" && ex.Code is "ErrorFolderNotFound" or "ErrorNonExistentMailbox" or "ErrorArchiveMailboxNotEnabled" or "ErrorItemNotFound") { }
             catch (EwsException ex) { notes.Add($"{store}: {ex.Message}"); }
         }
+    }
+
+    /// <summary>По словам Exchange отдаёт из папки не больше 250 писем и пишет, что это все. Столько в ответе — делим период, пока каждая часть не станет меньше.</summary>
+    internal const int IndexLimit = 250;
+
+    private static string TooDense(Folder f) => $"папка «{f.Path}»: больше {IndexLimit} подходящих писем с одним временем получения — Exchange отдаёт не все, показаны не все";
+
+    private static List<DateTime> Dates(XElement e) => e.Descendants(T + "DateTimeReceived")
+        .Select(d => DateTime.TryParse(d.Value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var x) ? x : default).ToList();
+
+    /// <summary>Где разделить период [from, to), чтобы обе части стали меньше; null — короче секунды делить некуда.</summary>
+    internal static DateTime? SplitAt(IReadOnlyCollection<DateTime> dates, DateTime? from, DateTime? to)
+    {
+        var sorted = dates.Order().ToList();
+        foreach (var mid in new[] { sorted[sorted.Count / 2], sorted[^1], (from ?? sorted[0]).AddSeconds(1) })
+            if ((from is null || mid > from) && (to is null || mid < to)) return mid;
+        return null;
     }
 
     private static XElement Field(string uri) => new(T + "FieldURI", new XAttribute("FieldURI", uri));
@@ -219,7 +255,7 @@ public static class MailSearch
     private static readonly string[] SenderProps = ["0x5D02", "0x5D01", "0x0042", "0x0C1A", "0x0065", "0x0C1F"];
 
     /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами.</summary>
-    internal static XElement? Restriction(MailQuery q)
+    internal static XElement? Restriction(MailQuery q, DateTime? partFrom = null, DateTime? partTo = null)
     {
         var all = new List<XElement>();
         XElement Cmp(string op, string field, string value) => new(T + op, Field(field), new XElement(T + "FieldURIOrConstant", new XElement(T + "Constant", new XAttribute("Value", value))));
@@ -227,10 +263,12 @@ public static class MailSearch
             field, new XElement(T + "Constant", new XAttribute("Value", v)));
         XElement Any(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "Or", l);
         XElement Every(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "And", l);
-        static string Utc(DateTime d) => DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+        static string Utc(DateTime d) => MailQuery.Iso(DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime());
 
         if (q.From is { } f) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:DateTimeReceived", Utc(f.Date)));
         if (q.To is { } t) all.Add(Cmp("IsLessThan", "item:DateTimeReceived", Utc(t.Date.AddDays(1))));
+        if (partFrom is { } pf) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:DateTimeReceived", MailQuery.Iso(pf)));
+        if (partTo is { } pt) all.Add(Cmp("IsLessThan", "item:DateTimeReceived", MailQuery.Iso(pt)));
         if (q.MinSizeKb > 0) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:Size", (q.MinSizeKb * 1024L).ToString(CultureInfo.InvariantCulture)));
         if (q.HasAttachments || MailQuery.Split(q.Attachment).Length > 0) all.Add(Cmp("IsEqualTo", "item:HasAttachments", "true"));
         // везде: 0x0E04 / 0x0E03 — «Кому» и «Копия», как их видно в письме

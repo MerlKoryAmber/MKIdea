@@ -260,8 +260,36 @@ public class MailTests
         Assert.Equal(text, string.Concat(spans.Select(s => s.Text)));
     }
 
+    [Theory]
+    [InlineData(1000, 400, 0)]  // густо, но по одному в секунду
+    [InlineData(3000, 7, 0)]
+    [InlineData(249, 1, 0)]     // все в одну секунду, но предела нет
+    [InlineData(600, 1, 350)]   // все в одну секунду: отдано 250, остальное — с предупреждением
+    public void SplitAt_FindsEverything_PastExchangeLimit(int mails, int perSecondSpread, int lost)
+    {
+        var start = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        var all = Enumerable.Range(0, mails).Select(i => start.AddSeconds(perSecondSpread == 1 ? 0 : perSecondSpread == 400 ? i : i / 200 * 60 + i % perSecondSpread)).ToList();
+        int got = 0, calls = 0, dense = 0;
+        void Scan(DateTime? from, DateTime? to)
+        {
+            Assert.True(++calls < 500);
+            var part = all.Where(d => (from is null || d >= from) && (to is null || d < to)).Take(MailSearch.IndexLimit).ToList(); // отдаёт старые, как живой Exchange
+            if (part.Count < MailSearch.IndexLimit) { got += part.Count; return; }
+            if (MailSearch.SplitAt(part, from, to) is not { } mid) { got += part.Count; dense++; return; }
+            Scan(mid, to);
+            Scan(from, mid);
+        }
+        Scan(null, null);
+        Assert.Equal(mails - lost, got);
+        Assert.Equal(lost > 0 ? 1 : 0, dense);
+    }
+
     [Fact]
-    public void FilesQuery_CannotBecomeOperators() => Assert.Equal("attachment:(\"акт от 5 мая\" OR \"a subject b\")", MailQuery.FilesQuery("акт (от) 5-мая; \"a\" subject:b; ***"));
+    public void FilesQuery_WithPeriod() => Assert.Equal("attachment:(\"акт*\") AND received:>=2026-12-08T02:30:00Z AND received:<2026-12-09T00:00:00Z",
+        MailQuery.FilesQuery("акт", new(2026, 12, 8, 2, 30, 0), new(2026, 12, 9)));
+
+    [Fact]
+    public void FilesQuery_CannotBecomeOperators() => Assert.Equal("attachment:(\"акт от 5 мая*\" OR \"a subject b*\")", MailQuery.FilesQuery("акт (от) 5-мая; \"a\" subject:b; ***"));
 
     private static List<MailAttachment> Files(string cls, params (string Name, bool Inline)[] files) => MailAttachments.Parse(new MailHit(), System.Xml.Linq.XElement.Parse(
         $"<t:Message xmlns:t='http://schemas.microsoft.com/exchange/services/2006/types'><t:ItemClass>{cls}</t:ItemClass><t:Attachments>"

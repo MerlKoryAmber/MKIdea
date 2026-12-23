@@ -55,9 +55,12 @@ public sealed record MailQuery
         return Terms(words) is not { Length: > 0 } sets || sets.Any(set => set.All(In));
     }
 
-    /// <summary>Запрос к индексу Exchange: фраза подряд внутри вложений. Только буквы, цифры и пробелы — оператором запроса введённое не станет.</summary>
-    internal static string FilesQuery(string phrases) => "attachment:(" + string.Join(" OR ", Split(phrases).Select(p =>
-        "\"" + string.Join(' ', new string(p.Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries)) + "\"").Where(p => p.Length > 2)) + ")";
+    /// <summary>Запрос к индексу Exchange: фраза подряд внутри вложений, последнее слово — по началу («*»), как в тексте письма. Только буквы, цифры и пробелы — оператором запроса введённое не станет.</summary>
+    internal static string FilesQuery(string phrases, DateTime? from = null, DateTime? to = null) => "attachment:(" + string.Join(" OR ", Split(phrases).Select(p =>
+        "\"" + string.Join(' ', new string(p.Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries)) + "*\"").Where(p => p.Length > 3)) + ")"
+        + (from is { } f ? " AND received:>=" + Iso(f) : "") + (to is { } t ? " AND received:<" + Iso(t) : "");
+    /// <summary>Время UTC для запросов: другую запись даты индекс Exchange молча не понимает.</summary>
+    internal static string Iso(DateTime utc) => utc.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
 
     public static string[] Split(string s) => s.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
