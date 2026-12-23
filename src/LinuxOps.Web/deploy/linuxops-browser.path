@@ -1,7 +1,8 @@
 # Следит за очередью запросов службы на старт/стоп контейнеров браузера.
 [Unit]
 Description=LinuxOps Web browser helper path
-After=network-online.target
+# Без After=network…: path-юнит стартует до basic.target, а сеть — после него; выходит круг, и systemd при загрузке
+# может отменить запуск NetworkManager. Сеть ждёт сам linuxops-browser.service.
 
 [Path]
 DirectoryNotEmpty=/var/lib/linuxops-web/browser/queue

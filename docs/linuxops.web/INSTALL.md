@@ -131,4 +131,5 @@ sudo linuxops-web uninstall | purge            # purge — вместе с да�
 - `sudo linuxops-web logs service` — журнал службы; `logs audit` — аудит.
 - RDP не подключается — проверьте, что стоит `openh264` (из комплекта) и что guacd активен.
 - Browser не открывается — `systemctl status linuxops-browser.path`, `podman image exists localhost/linuxops-browser:1` (нет — `sudo linuxops-web browser-image`).
+- После перезагрузки нет сети (версии 0.7.16–0.7.49) — `journalctl -b | grep 'ordering cycle'`; если там `linuxops-browser.path` — обновить до 0.7.50 или убрать строку: `sudo sed -i '/^After=network-online.target/d' /etc/systemd/system/linuxops-browser.path && sudo systemctl daemon-reload`, затем перезагрузить.
 - Вкладка PowerShell не открывается — `status`: должен быть pwsh; PowerCLI ставится в ⚙ → «PowerShell и PowerCLI».
