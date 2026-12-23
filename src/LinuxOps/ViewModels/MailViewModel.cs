@@ -93,10 +93,12 @@ public partial class MailViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyText), nameof(NotBusy))]
     [NotifyCanExecuteChangedFor(nameof(SearchCommand), nameof(StopCommand), nameof(ReportCommand), nameof(ConnectCommand),
-        nameof(TrackCommand), nameof(ExportPstCommand), nameof(ExportEmlCommand), nameof(DeleteCommand), nameof(DeleteAttachmentsCommand))]
+        nameof(TrackCommand), nameof(ExportBoxesCommand), nameof(ExportPstCommand), nameof(ExportEmlCommand), nameof(DeleteCommand), nameof(DeleteAttachmentsCommand))]
     private bool busy;
     [ObservableProperty] private string status = "";
     [ObservableProperty] private string summary = "";
+    /// <summary>Чем поиск занят сейчас: счёт и по строке на ящик.</summary>
+    [ObservableProperty] private string progress = "";
     [ObservableProperty] private string problems = "";
     [ObservableProperty] private string connection = "";
     /// <summary>Выбранное письмо: сведения и текст, искомые слова отмечены.</summary>
@@ -314,6 +316,7 @@ public partial class MailViewModel : ObservableObject
     public bool NotBusy => !Busy;
     private bool CanReport => !Busy && _report is not null;
     private bool CanAct => !Busy && CheckedCount > 0;
+    private bool CanPst => !Busy && Hits.Any(r => !r.Deleted);
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void Connect()
@@ -383,7 +386,7 @@ public partial class MailViewModel : ObservableObject
             Status = $"Ящиков: {boxes.Count}, ищу…";
             var ui = Application.Current.Dispatcher;
             var report = await Task.Run(() => MailSearch.Run(server, where, boxes, q,
-                m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) Status = m; }),
+                m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) (Status, Progress) = ("ищу…", m); }),
                 part => ui.BeginInvoke(() => { if (Busy) Show(part); }), token));
             _report = report;
             // письмо, которое открыли, пока шёл поиск, остаётся открытым и второй раз не читается
@@ -406,7 +409,7 @@ public partial class MailViewModel : ObservableObject
         finally
         {
             Busy = false;
-            Status = "";
+            Status = Progress = "";
             _cts.Dispose();
             _cts = null;
             OnPropertyChanged(nameof(EmptyText));
@@ -452,7 +455,7 @@ public partial class MailViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
-    private void ExportPst()
+    private void ExportBoxes()
     {
         if (Server() is not { } s) return;
         var boxes = Hits.Where(r => r.IsChecked).Select(r => r.Hit.Mailbox);
@@ -501,6 +504,43 @@ public partial class MailViewModel : ObservableObject
             var bad = list.Where(r => r.Error.Length > 0).ToList();
             if (AppDialog.Confirm(OwnerWin(), $"Выгружено писем: {list.Count - bad.Count} из {list.Count}\n{folder}{Errors(bad)}\n\nОткрыть папку?", "Mail"))
                 System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { folder } });
+        });
+    }
+
+    /// <summary>Отмеченные письма, а без отметок — все найденные, в один файл PST на этом компьютере.</summary>
+    [RelayCommand(CanExecute = nameof(CanPst))]
+    private async Task ExportPst()
+    {
+        var marked = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
+        var rows = marked.Count > 0 ? marked : Hits.Where(r => !r.Deleted).ToList();
+        var size = rows.Sum(r => r.Hit.Size) / 1048576.0;
+        var dlg = new SaveFileDialog { Title = $"В PST: {(marked.Count > 0 ? "отмеченные письма" : "все найденные письма")}, {rows.Count} (около {size:0.#} МБ)", Filter = "Файл данных Outlook (*.pst)|*.pst",
+            FileName = $"mail-{DateTime.Now:yyyyMMdd-HHmm}.pst", DefaultExt = ".pst", AddExtension = true };
+        if (dlg.ShowDialog(OwnerWin()) != true) return;
+        await Act("Пишу PST…", async (progress, token) =>
+        {
+            var hits = rows.Select(r => r.Hit).ToList();
+            List<MailActionResult> list;
+            try
+            {
+                list = await Task.Run(async () =>
+                {
+                    using var ews = new EwsClient(_server);
+                    return await MailPstFile.Save(hits, dlg.FileName, (h, ct) => MailActions.Mime(ews, h, ct), progress, token);
+                });
+            }
+            catch (Exception ex)
+            {
+                Log("Mail: письма в PST", "FAIL", $"Файл не записан: {ex.Message}", $"Файл: {dlg.FileName}\nУчётка: {_server.Account}", "export");
+                throw;
+            }
+            for (var i = 0; i < rows.Count; i++) if (list[i].Error.Length == 0) rows[i].State = "в PST";
+            var bad = list.Where(r => r.Error.Length > 0).ToList();
+            var ok = list.Count - bad.Count;
+            Log("Mail: письма в PST", bad.Count == 0 ? "OK" : "WARN", $"Записано писем: {ok} из {list.Count}", $"Файл: {dlg.FileName}\nУчётка: {_server.Account}\n{Lines(list)}", "export");
+            if (ok == 0) { AppDialog.Info(OwnerWin(), $"Файл не создан: ни одно письмо не записано.{Errors(bad)}", "Mail"); return; }
+            if (AppDialog.Confirm(OwnerWin(), $"Записано писем: {ok} из {list.Count}\n{dlg.FileName}{Errors(bad)}\n\nВ Outlook: «Файл» → «Открыть и экспортировать» → «Открыть файл данных Outlook».\n\nПоказать файл в папке?", "Mail"))
+                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\"");
         });
     }
 

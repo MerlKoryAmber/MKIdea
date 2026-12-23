@@ -131,19 +131,23 @@
               <Button Content="В .eml…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportEmlCommand}"
                       AutomationProperties.AutomationId="MailEml" ToolTip="Выгрузить отмеченные письма файлами .eml, со вложениями"/>
               <Button Content="В PST…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportPstCommand}"
-                      AutomationProperties.AutomationId="MailPst" ToolTip="Выгрузить ящики целиком или по условиям в PST силами Exchange"/>
+                      AutomationProperties.AutomationId="MailPst" ToolTip="Отмеченные письма, а если отметок нет — все найденные, в один файл PST на этом компьютере. Внутри папки по ящикам. Outlook не нужен"/>
               <Button Content="Удалить…" Style="{StaticResource Btn}" Height="28" MinWidth="84" Margin="0,0,6,0" Command="{Binding DeleteCommand}"
                       AutomationProperties.AutomationId="MailDelete" ToolTip="Удалить отмеченные письма из ящиков. Перед удалением — подтверждение и копия"/>
               <Button Content="Удалить вложения…" Style="{StaticResource Btn}" Height="28" MinWidth="130" Margin="0,0,6,0" Command="{Binding DeleteAttachmentsCommand}"
                       AutomationProperties.AutomationId="MailDelAtt" ToolTip="Убрать выбранные вложения из отмеченных писем. Сами письма остаются"/>
               <Button Content="Отчёт…" Style="{StaticResource Btn}" Height="28" MinWidth="80" Command="{Binding ReportCommand}"
                       AutomationProperties.AutomationId="MailReport" ToolTip="Сохранить найденное: HTML или CSV для Excel"/>
+              <Button Content="Ящики в PST…" Style="{StaticResource Btn}" Height="28" MinWidth="104" Margin="6,0,0,0" Command="{Binding ExportBoxesCommand}"
+                      AutomationProperties.AutomationId="MailPstBoxes" ToolTip="Не найденные письма, а ящики целиком или по датам: выгружает сам Exchange в сетевую папку"/>
             </WrapPanel>
           </StackPanel>
         </Border>
         <StackPanel DockPanel.Dock="Top" Margin="14,8,14,4">
           <TextBlock Text="{Binding Summary}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"
                      Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailSummary"/>
+          <TextBlock Text="{Binding Progress}" FontSize="12.5" Foreground="{DynamicResource TextBrush}" LineHeight="18" TextTrimming="CharacterEllipsis"
+                     Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailProgress"/>
           <TextBlock Text="{Binding CheckedText}" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,2,0,0"
                      Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailChecked"/>
           <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto">

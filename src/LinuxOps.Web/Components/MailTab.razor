@@ -88,7 +88,7 @@
             </div>
         </div>
         <div class="mail-summary" role="status">
-            <span class="strong">@(Busy ? _status : _report?.Summary ?? "")</span>
+            <span class="strong" style="white-space:pre-line">@(Busy ? _status : _report?.Summary ?? "")</span>
             @if (_marked.Count > 0) { <span class="muted small"> · отмечено: @_marked.Count</span> }
             @if (_error.Length > 0) { <div class="error small" style="margin-top:4px">@_error</div> }
             @if (!Busy && _report?.ProblemsText is { Length: > 0 } pr) { <div class="error small mail-problems">@pr</div> }

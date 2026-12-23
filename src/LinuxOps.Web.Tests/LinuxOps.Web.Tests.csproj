@@ -11,6 +11,15 @@
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
   </ItemGroup>
+  <!-- PST из найденных писем — только в настольной; её проект под Windows, поэтому файл подключён ссылкой. XstReader — независимая проверка. -->
+  <ItemGroup>
+    <Compile Include="..\LinuxOps\Services\MailPstFile.cs" Link="Desktop\MailPstFile.cs" />
+    <PackageReference Include="MimeKit" Version="4.17.0" />
+    <!-- MimeKit тянет 8.0.1 с уязвимостью GHSA-846f-f764-76mx -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
+    <PackageReference Include="PstBuilder" Version="1.3.0" />
+    <PackageReference Include="XstReader.Api" Version="1.0.6" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\LinuxOps.Web\LinuxOps.Web.csproj" />
     <ProjectReference Include="..\LinuxOps.Core\LinuxOps.Core.csproj" />

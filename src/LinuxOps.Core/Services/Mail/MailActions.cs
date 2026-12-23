@@ -30,12 +30,10 @@ public static class MailActions
                 var (h, path) = (hits[i], Path.Combine(folder, paths[i]));
                 try
                 {
-                    var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"), new XElement(T + "IncludeMimeContent", "true")),
-                        new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", h.Id)))), h.Mailbox, token);
-                    var mime = r.Descendants(T + "MimeContent").FirstOrDefault()?.Value ?? throw new InvalidOperationException("Exchange не отдал содержимое письма");
+                    var mime = await Mime(ews, h, token);
                     Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                     // сначала во временный файл: оборванная запись не должна выглядеть готовым письмом
-                    await File.WriteAllBytesAsync(path + ".part", Convert.FromBase64String(mime), token);
+                    await File.WriteAllBytesAsync(path + ".part", mime, token);
                     File.Move(path + ".part", path);
                     results[i] = new(h, "", paths[i]);
                 }
@@ -49,6 +47,14 @@ public static class MailActions
         var list = results.Select((r, i) => r ?? new(hits[i], NotRun)).ToList();
         await File.WriteAllTextAsync(Path.Combine(folder, "index.csv"), IndexCsv(list), new UTF8Encoding(true), CancellationToken.None);
         return list;
+    }
+
+    /// <summary>Письмо как есть: заголовки, текст, вложения. Прочитанным не помечается.</summary>
+    internal static async Task<byte[]> Mime(EwsClient ews, MailHit h, CancellationToken ct)
+    {
+        var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"), new XElement(T + "IncludeMimeContent", "true")),
+            new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", h.Id)))), h.Mailbox, ct);
+        return Convert.FromBase64String(r.Descendants(T + "MimeContent").FirstOrDefault()?.Value ?? throw new InvalidOperationException("Exchange не отдал содержимое письма"));
     }
 
     /// <summary>

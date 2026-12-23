@@ -285,6 +285,20 @@ public class MailTests
     }
 
     [Fact]
+    public void Progress_ShowsTotalsAndWhatEachBoxDoes()
+    {
+        var p = new MailProgress(6);
+        foreach (var b in new[] { "a@x", "b@x", "c@x" }) p.Start(b);
+        p.Finish("a@x");
+        p.Finish("a@x"); // дважды не считается
+        p.Stage("c@x", "сверяю имена вложений, папка 3 из 41 «Входящие»");
+        p.Read("c@x", 12480);
+        p.Found(7000);
+        Assert.Equal("Готово ящиков: 1 из 6 · просмотрено писем: 12 480 · найдено: 5 000 · 61:05\nb@x: список папок, жду ответа Exchange\nc@x: сверяю имена вложений, папка 3 из 41 «Входящие», просмотрено писем 12 480",
+            p.Text(5000, new TimeSpan(1, 1, 5)));
+    }
+
+    [Fact]
     public void FilesQuery_WithPeriod() => Assert.Equal("attachment:(\"акт*\") AND received:>=2026-12-08T02:30:00Z AND received:<2026-12-09T00:00:00Z",
         MailQuery.FilesQuery("акт", new(2026, 12, 8, 2, 30, 0), new(2026, 12, 9)));
 

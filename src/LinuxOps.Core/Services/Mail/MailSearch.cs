@@ -26,7 +26,16 @@ public static class MailSearch
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var hits = new ConcurrentBag<MailHit>();
         var results = new ConcurrentBag<MailBoxResult>();
-        int total = 0, done = 0;
+        var total = 0;
+        var state = new MailProgress(boxes.Count);
+        // ход — по часам, а не по событиям: долгий ответ Exchange не выглядит зависанием
+        using var ticking = new CancellationTokenSource();
+        var ticker = progress is null ? Task.CompletedTask : Task.Run(async () =>
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
+            try { while (await timer.WaitForNextTickAsync(ticking.Token)) progress(state.Text(q.Limit)); }
+            catch (OperationCanceledException) { }
+        });
         EwsException? fatal = null;
         try
         {
@@ -35,10 +44,12 @@ public static class MailSearch
                 var mine = new List<MailHit>();
                 var notes = new List<string>();
                 var error = "";
+                state.Start(box.Address);
                 try
                 {
-                    await Box(ews, box, q, notes, page =>
+                    await Box(ews, box, q, notes, state, page =>
                     {
+                        state.Found(page.Count);
                         // предел общий на все ящики: лишнее не берём, остальные запросы останавливаем
                         var take = Math.Min(page.Count, q.Limit - (Interlocked.Add(ref total, page.Count) - page.Count));
                         if (take > 0)
@@ -61,10 +72,15 @@ public static class MailSearch
                 catch (Exception ex) { error = Why(ex); }
                 foreach (var h in mine) hits.Add(h);
                 results.Add(new MailBoxResult(box, mine.Count, mine.Sum(h => h.Size), error, string.Join("; ", notes)));
-                progress?.Invoke($"ящиков {Interlocked.Increment(ref done)} из {boxes.Count}, писем {Math.Min(Volatile.Read(ref total), q.Limit)}");
+                state.Finish(box.Address);
             });
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        finally
+        {
+            ticking.Cancel();
+            await ticker;
+        }
         report.Cancelled = ct.IsCancellationRequested;
         // ни один ящик не проверен — это ошибка подключения, а не «писем нет»
         if (fatal is not null && !results.Any(r => r.Error.Length == 0 && r.Notes.Length == 0)) throw fatal;
@@ -90,7 +106,7 @@ public static class MailSearch
 
     // ---------- один ящик ----------
 
-    private static async Task Box(EwsClient ews, MailBox box, MailQuery q, List<string> notes, Action<List<MailHit>> add, CancellationToken ct)
+    private static async Task Box(EwsClient ews, MailBox box, MailQuery q, List<string> notes, MailProgress state, Action<List<MailHit>> add, CancellationToken ct)
     {
         var folders = await Folders(ews, box.Address, "msgfolderroot", StoreMail, ct);
         if (q.Archive) await Extra("archivemsgfolderroot", StoreArchive);
@@ -117,6 +133,7 @@ public static class MailSearch
         {
             if (files.TryGetValue((folder, phrases, label), out var ids)) return ids;
             files[(folder, phrases, label)] = ids = new(StringComparer.Ordinal);
+            state.Stage(box.Address, $"ищу внутри файлов, {At(folder)}");
             try
             {
                 var ranges = new Stack<(DateTime? From, DateTime? To)>([(null, null)]);
@@ -133,10 +150,13 @@ public static class MailSearch
                     ranges.Push((x.From, mid));
                     ranges.Push((mid, x.To));
                 }
+                state.Stage(box.Address, $"читаю найденные письма, {At(folder)}");
                 return ids;
             }
             catch (EwsException ex) { if (!label) notes.Add($"папка «{folder.Path}»: фразы внутри вложений не проверены — {ex.Message}"); return ids; }
         }
+
+        string At(Folder f) => $"папка {folders.IndexOf(f) + 1} из {folders.Count} «{f.Path}»";
 
         async Task Pass(MailQuery pass, string[][] names)
         {
@@ -147,8 +167,10 @@ public static class MailSearch
                 var restriction = Restriction(pass, from, to);
                 var size = pass.HasWords ? IndexLimit : PageSize;
                 var dense = new List<(Folder Folder, DateTime Mid)>();
+                var what = names.Length > 0 ? "имена вложений" : pass.HasWords ? "поиск по словам" : "поиск по условиям";
                 for (var offset = 0; left.Count > 0; offset += size)
                 {
+                    state.Stage(box.Address, $"{what}, {At(left[0])}, жду ответа Exchange");
                     var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), Shape,
                         new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", size), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
                         restriction is null ? null : new XElement(restriction),
@@ -172,10 +194,14 @@ public static class MailSearch
                             notes.Add(TooDense(left[i]));
                         }
                         var page = root?.Element(T + "Items")?.Elements().Select(e => Hit(e, box.Address, left[i])).Where(h => !seen.Contains(h.Id)).ToList() ?? [];
+                        if (page.Count > 0) state.Stage(box.Address, $"{(names.Length > 0 ? "сверяю имена вложений" : "читаю найденные письма")}, {At(left[i])}");
                         if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.HasWords))
-                            page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), ct);
-                        else if (q.ShowsFound)
-                            page = page.Select(h => h with { Found = MailMatch.Found(q, Known(h), [], false) }).ToList();
+                            page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), n => state.Read(box.Address, n), ct);
+                        else
+                        {
+                            state.Read(box.Address, page.Count);
+                            if (q.ShowsFound) page = page.Select(h => h with { Found = MailMatch.Found(q, Known(h), [], false) }).ToList();
+                        }
                         foreach (var h in page) seen.Add(h.Id);
                         if (page.Count > 0) add(page);
                         ct.ThrowIfCancellationRequested();
@@ -307,7 +333,7 @@ public static class MailSearch
     private static MailMatch.Parts Known(MailHit h) => new(h.Subject, h.SenderText, [h.To], [], null);
 
     /// <summary>Отбор по адресам получателей и именам вложений: читаем их у кандидатов, прошедших остальные условия. full — условия целиком: по ним называем найденное слово.</summary>
-    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, MailQuery full, string[][] alsoNames, List<string> notes, Func<string, bool, Task<HashSet<string>>> inFiles, CancellationToken ct)
+    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, MailQuery full, string[][] alsoNames, List<string> notes, Func<string, bool, Task<HashSet<string>>> inFiles, Action<int> read, CancellationToken ct)
     {
         var rcpt = MailQuery.Split(q.Recipient);
         var att = MailQuery.Split(q.Attachment);
@@ -320,6 +346,7 @@ public static class MailSearch
             var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
                     bodies ? new XElement(T + "BodyType", "Text") : null, new XElement(T + "AdditionalProperties", wanted.Select(Field))),
                 new XElement(M + "ItemIds", chunk.Select(h => new XElement(T + "ItemId", new XAttribute("Id", h.Id))))), mailbox, ct);
+            read(chunk.Length);
             var answers = r.Element(M + "ResponseMessages")?.Elements().ToList() ?? [];
             for (var i = 0; i < chunk.Length; i++)
             {
