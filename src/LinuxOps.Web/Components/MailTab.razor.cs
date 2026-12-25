@@ -14,7 +14,9 @@ public partial class MailTab : IDisposable
     /// <summary>Условия окна: те же поля, что у MailQuery, но изменяемые.</summary>
     private sealed class Form
     {
-        public string Anywhere = "", Sender = "", Recipient = "", Subject = "", Text = "", Attachment = "", Folder = "", MessageId = "";
+        public string Anywhere = "", Sender = "", Recipient = "", Subject = "", Text = "", Attachment = "", Folder = "", MessageId = "", With = "";
+        /// <summary>Переписка со вторым списком: отправитель и получатель заданы списками, их поля не действуют.</summary>
+        public bool Pair, WithGroups;
         public MailWords Words;
         public DateTime? From, To;
         public bool HasAttachments, Archive = true, Recoverable;
@@ -22,14 +24,18 @@ public partial class MailTab : IDisposable
 
         public MailQuery Query() => new()
         {
-            From = From, To = To, Anywhere = Anywhere, Words = Words, Sender = Sender, Recipient = Recipient, Subject = Subject, Text = Text, Attachment = Attachment,
-            HasAttachments = HasAttachments, MinSizeKb = Math.Max(0, MinSizeKb), MessageId = MessageId, Folder = Folder, Archive = Archive, Recoverable = Recoverable
+            From = From, To = To, Anywhere = Anywhere, Words = Words, Sender = Pair ? "" : Sender, Recipient = Pair ? "" : Recipient, Subject = Subject, Text = Text, Attachment = Attachment,
+            HasAttachments = HasAttachments, MinSizeKb = Math.Max(0, MinSizeKb), MessageId = MessageId, Folder = Folder, Archive = Archive, Recoverable = Recoverable,
+            With = !Pair ? "" : With.Trim().Length > 0 ? string.Join("; ", MailDirectory.Parse(With).Select(b => b.Address))
+                : throw new InvalidOperationException("Укажите адреса второго списка или снимите галку «Переписка с другим списком»."),
+            WithGroups = Pair && WithGroups
         };
 
         public static Form Of(MailQuery q) => new()
         {
             Anywhere = q.Anywhere, Words = q.Words, Sender = q.Sender, Recipient = q.Recipient, Subject = q.Subject, Text = q.Text, Attachment = q.Attachment,
-            HasAttachments = q.HasAttachments, MinSizeKb = q.MinSizeKb, MessageId = q.MessageId, Folder = q.Folder, Archive = q.Archive, Recoverable = q.Recoverable
+            HasAttachments = q.HasAttachments, MinSizeKb = q.MinSizeKb, MessageId = q.MessageId, Folder = q.Folder, Archive = q.Archive, Recoverable = q.Recoverable,
+            Pair = q.With.Length > 0, With = q.With.Replace("; ", "\n"), WithGroups = q.WithGroups
         };
     }
 
@@ -82,6 +88,9 @@ public partial class MailTab : IDisposable
     private bool Gone(MailHit h) => _gone.Contains(h);
     private bool AllMarked => _marked.Count > 0 && _marked.Count == Hits.Count - _gone.Count;
     private List<MailHit> Marked() => Hits.Where(_marked.Contains).ToList();
+    private bool IsPair => _report is not null && _shown.With.Length > 0;
+    /// <summary>Письмо и его копии в других ящиках: строка в списке одна.</summary>
+    private static IEnumerable<MailHit> All(MailHit h) => h.Copies.Prepend(h);
     private bool ShowsFound => _report is not null && _shown.ShowsFound;
 
     /// <summary>Строка с отмеченными словами: из своего поля и из «Искать везде».</summary>
@@ -136,6 +145,7 @@ public partial class MailTab : IDisposable
 
     private Task Search() => Run("Начинаю…", async (progress, ct) =>
     {
+        var q = _q.Query();
         var (kind, value) = (_scope, _scopeValue);
         var where = Scopes.First(s => s.Kind == kind).Title + (kind == MailDirectory.All ? "" : ": " + string.Join("; ", value.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
         _report = null;
@@ -144,7 +154,6 @@ public partial class MailTab : IDisposable
         _gone.Clear();
         _page = 0;
         Select(null);
-        var q = _q.Query();
         _report = await S.SearchMail(kind, value, where, q, progress, ct);
         _shown = q;
         Select(Hits.FirstOrDefault());
@@ -303,7 +312,8 @@ public partial class MailTab : IDisposable
 
     private Task Pick(bool deleting) => Run("Читаю вложения…", async (progress, ct) =>
     {
-        var hits = Marked().Where(h => h.HasAttachments).ToList();
+        // убирать — из всех ящиков, где письмо лежит; скачивать хватит одной копии
+        var hits = Marked().SelectMany(h => All(h).Where(c => c.HasAttachments).Take(deleting ? int.MaxValue : 1)).ToList();
         if (hits.Count == 0) throw new InvalidOperationException("У отмеченных писем нет вложений.");
         var (found, errors) = await S.MailFilesOf(hits, progress, ct);
         if (found.Count == 0) throw new InvalidOperationException("Вложений нет." + (errors.Count > 0 ? $" Не прочитано писем: {errors.Count}. {errors[0]}" : ""));
@@ -328,14 +338,19 @@ public partial class MailTab : IDisposable
         await Run("Удаляю вложения…", async (progress, ct) =>
         {
             var results = await S.DeleteMailFiles(choice.Files, choice.KeepCopy, choice.Note, progress, ct);
-            foreach (var mail in results.GroupBy(r => r.Attachment.Hit, ReferenceEqualityComparer.Instance))
+            foreach (var h in Hits)
             {
-                var h = (MailHit)mail.Key!;
-                var gone = mail.Where(r => r.Error.Length == 0).Select(r => r.Attachment).ToList();
-                var left = pick.Value.Files.Where(f => ReferenceEquals(f.Hit, h) && !gone.Contains(f)).ToList();
-                h.Attachments = string.Join("; ", left.Select(f => f.Name));
-                h.HasAttachments = left.Any(f => !f.Inline);
-                h.State = string.Join("; ", new[] { gone.Count < mail.Count() ? "не убраны вложения: " + mail.First(r => r.Error.Length > 0).Error : "", gone.Count > 0 ? "убраны вложения: " + string.Join(", ", gone.Select(f => f.Name)) : "" }.Where(s => s.Length > 0));
+                var mine = results.Where(r => All(h).Contains(r.Attachment.Hit, ReferenceEqualityComparer.Instance)).ToList();
+                if (mine.Count == 0) continue;
+                var gone = mine.Where(r => r.Error.Length == 0).Select(r => r.Attachment).ToList();
+                foreach (var c in All(h).Where(c => mine.Any(r => ReferenceEquals(r.Attachment.Hit, c))))
+                {
+                    var left = pick.Value.Files.Where(f => ReferenceEquals(f.Hit, c) && !gone.Contains(f)).ToList();
+                    c.Attachments = string.Join("; ", left.Select(f => f.Name));
+                    c.HasAttachments = left.Any(f => !f.Inline);
+                }
+                h.State = string.Join("; ", new[] { gone.Count < mine.Count ? "не убраны вложения: " + mine.First(r => r.Error.Length > 0).Error : "", gone.Count > 0 ? "убраны вложения: " + string.Join(", ", gone.Select(f => f.Name).Distinct())
+                    + (h.Copies.Count > 0 ? $" (ящики: {string.Join(", ", gone.Select(f => f.Hit.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase))})" : "") : "" }.Where(s => s.Length > 0));
                 _texts.Remove(h);
                 if (ReferenceEquals(h, _sel)) _ = ReadText();
             }
@@ -348,24 +363,54 @@ public partial class MailTab : IDisposable
 
     private static string Why(IEnumerable<string> errors) => errors.GroupBy(e => e).Take(5).Select(g => $"• {g.Key} — {g.Count()}").ToList() is { Count: > 0 } l ? "\n\nНе удалено:\n" + string.Join("\n", l) : "";
 
-    private async Task DeleteMails(bool? hard)
+    /// <summary>
+    /// Строка после удаления: удалены все копии — null; часть — строка по оставшейся копии, ничего — прежняя с причиной.
+    /// errors — итог по каждому письму, которое удаляли: пусто — удалено.
+    /// </summary>
+    public static MailHit? AfterDelete(MailHit row, IReadOnlyDictionary<MailHit, string> errors)
     {
-        var hits = _delMails;
+        var gone = All(row).Where(h => errors.TryGetValue(h, out var e) && e.Length == 0).ToList();
+        var left = All(row).Where(h => !gone.Contains(h, ReferenceEqualityComparer.Instance)).ToList();
+        var fault = left.Select(h => errors.GetValueOrDefault(h, "")).FirstOrDefault(e => e.Length > 0) is { } why ? "не удалено: " + why : "";
+        if (left.Count == 0) return null;
+        if (gone.Count == 0)
+        {
+            if (fault.Length > 0) row.State = fault;
+            return row;
+        }
+        return left[0] with
+        {
+            Direction = row.Direction, To = row.To, Found = row.Found, Copies = left.Skip(1).ToList(),
+            State = (fault.Length > 0 ? fault + "; " : "") + "убрано из ящиков: " + string.Join(", ", gone.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase))
+        };
+    }
+
+    private async Task DeleteMails(MailDeleteDialog.Plan? plan)
+    {
+        var rows = _delMails;
         _delMails = null;
-        if (hard is null || hits is null) return;
+        if (plan is null || rows is null) return;
         await Run("Удаляю письма…", async (progress, ct) =>
         {
-            var results = await S.DeleteMail(hits, hard.Value, progress, ct);
-            foreach (var r in results)
-                if (r.Error.Length > 0) r.Hit.State = "не удалено: " + r.Error;
-                else
+            var results = await S.DeleteMail(plan.Hits, plan.Hard, progress, ct);
+            var errors = new Dictionary<MailHit, string>(ReferenceEqualityComparer.Instance);
+            foreach (var r in results) errors[r.Hit] = r.Error;
+            foreach (var row in rows)
+            {
+                var next = AfterDelete(row, errors);
+                if (ReferenceEquals(next, row)) continue;
+                _marked.Remove(row);
+                _texts.Remove(row);
+                if (next is null)
                 {
-                    r.Hit.State = hard.Value ? "удалено безвозвратно" : "удалено";
-                    _gone.Add(r.Hit);
-                    _marked.Remove(r.Hit);
-                    _texts.Remove(r.Hit);
-                    if (ReferenceEquals(r.Hit, _sel)) _ = ReadText();
+                    row.State = plan.Hard ? "удалено безвозвратно" : "удалено";
+                    _gone.Add(row);
                 }
+                else if (Hits.FindIndex(h => ReferenceEquals(h, row)) is >= 0 and var at) Hits[at] = next;
+                if (!ReferenceEquals(row, _sel)) continue;
+                _sel = next ?? row;
+                _ = ReadText();
+            }
             var failed = results.Where(r => r.Error.Length > 0).ToList();
             await S.Dialogs.Info($"Удалено писем: {results.Count - failed.Count} из {results.Count}." + Why(failed.Select(f => f.Error)), "Mail");
         });

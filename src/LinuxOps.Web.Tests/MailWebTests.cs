@@ -149,6 +149,36 @@ public class MailWebTests
     }
 
     [Fact]
+    public void Delete_KeepsRow_ForCopiesThatStayed()
+    {
+        static MailHit H(string box) => new() { Mailbox = box, Id = box, Subject = "s" };
+        static Dictionary<MailHit, string> Done(params (MailHit Hit, string Error)[] r) { var d = new Dictionary<MailHit, string>(ReferenceEqualityComparer.Instance); foreach (var x in r) d[x.Hit] = x.Error; return d; }
+        var (a, b, c) = (H("a@x.ru"), H("b@x.ru"), H("c@x.ru"));
+        var row = a with { Direction = MailPair.There, To = "b", Copies = [b, c] };
+
+        Assert.Null(LinuxOps.Web.Components.MailTab.AfterDelete(row, Done((row, ""), (b, ""), (c, ""))));
+
+        // главную копию убрали, одна не удалилась, одну не трогали: строка остаётся и показывает то, что лежит в ящиках
+        var next = LinuxOps.Web.Components.MailTab.AfterDelete(row, Done((row, ""), (b, "занято")))!;
+        Assert.Equal(("b@x.ru; c@x.ru", MailPair.There, "b"), (next.MailboxText, next.Direction, next.To));
+        Assert.Equal("не удалено: занято; убрано из ящиков: a@x.ru", next.State);
+
+        Assert.Same(row, LinuxOps.Web.Components.MailTab.AfterDelete(row, Done((b, "занято"))));
+        Assert.Equal("не удалено: занято", row.State);
+    }
+
+    [Fact]
+    public async Task Pair_WhenDirectoryFails_GroupsStopSearch_AddressesDoNot()
+    {
+        MailBox[] one = [new("a@x.ru", "")], two = [new("b@x.ru", "")];
+        System.DirectoryServices.Protocols.LdapConnection Down() => throw new InvalidOperationException("AD не настроен");
+        Assert.Contains("поиск не начат", (await Assert.ThrowsAsync<InvalidOperationException>(() => MailPair.Resolve(Down, one, two, true, null, default))).Message);
+        var pair = await MailPair.Resolve(Down, one, two, false, null, default);
+        Assert.Contains("AD не настроен", pair.Note);
+        Assert.Equal(2, pair.Boxes.Count);
+    }
+
+    [Fact]
     public async Task Search_WhenAccountIsRefused_SaysWhy()
     {
         await using var app = WebApplication.CreateBuilder().Build();

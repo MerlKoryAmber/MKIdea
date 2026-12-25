@@ -1,4 +1,4 @@
-@* Вкладка Mail (0.7.48; столбец «Найдено» и текст сразу — 0.7.52): поиск писем Exchange. Права: искать (вкладка), читать (текст и вложения), удалять. Код — MailTab.razor.cs. *@
+@* Вкладка Mail (0.7.48; столбец «Найдено» и текст сразу — 0.7.52; переписка двух списков — 0.7.53): поиск писем Exchange. Права: искать (вкладка), читать (текст и вложения), удалять. Код — MailTab.razor.cs. *@
 @using LinuxOps.Services.Mail
 
 <div class="page mail">
@@ -27,6 +27,15 @@
                 <textarea class="input" rows="@(_scope == MailDirectory.List ? 3 : 1)" aria-label="@Scopes.First(x => x.Kind == _scope).Hint" placeholder="@Scopes.First(x => x.Kind == _scope).Hint" @bind="_scopeValue" @bind:event="oninput"></textarea>
             }
 
+            <label class="check"><input type="checkbox" @bind="_q.Pair" /> Переписка с другим списком</label>
+            @if (_q.Pair)
+            {
+                <textarea class="input" rows="3" aria-label="Второй список" placeholder="Второй список: адреса по одному в строке или через «;»" @bind="_q.With" @bind:event="oninput"></textarea>
+                <div class="muted small">Первый список — «Где искать». Ищем письма в обе стороны: «Кому», «Копия», «Скрытая копия». Письма самому себе не показываем.</div>
+                <label class="check"><input type="checkbox" @bind="_q.WithGroups" /> И письма через группы рассылки</label>
+                <div class="muted small">По сегодняшнему составу групп, со вложенными. Состав берётся из AD.</div>
+            }
+
             <label for="mq-any">Искать везде</label>
             <input id="mq-any" class="input" @bind="_q.Anywhere" @bind:event="oninput" autocomplete="off" title="В теме, тексте, у отправителя и получателей, в имени вложения и внутри файлов: Word, Excel, PowerPoint, PDF с текстом, TXT. Несколько — через «;», это «или»" />
             <select class="input" aria-label="Как понимать несколько слов" @bind="_q.Words">
@@ -46,9 +55,9 @@
             </div>
 
             <label for="mq-from">Отправитель</label>
-            <input id="mq-from" class="input" @bind="_q.Sender" @bind:event="oninput" autocomplete="off" title="Часть адреса или имени" />
+            <input id="mq-from" class="input" @bind="_q.Sender" @bind:event="oninput" disabled="@_q.Pair" autocomplete="off" title="Часть адреса или имени" />
             <label for="mq-to">Получатель</label>
-            <input id="mq-to" class="input" @bind="_q.Recipient" @bind:event="oninput" autocomplete="off" />
+            <input id="mq-to" class="input" @bind="_q.Recipient" @bind:event="oninput" disabled="@_q.Pair" autocomplete="off" />
             <label for="mq-subject">Тема</label>
             <input id="mq-subject" class="input" @bind="_q.Subject" @bind:event="oninput" autocomplete="off" title="Любая часть темы" />
             <label for="mq-text">Текст письма</label>
@@ -93,25 +102,29 @@
             @if (!Busy && _report?.ProblemsText is { Length: > 0 } pr) { <div class="error small mail-problems">@pr</div> }
         </div>
         <div class="scroll mail-list">
-            <table class="grid">
+            <table class="grid @(IsPair ? "pair" : "")">
                 <thead><tr>
                     <th style="width:34px"><input type="checkbox" aria-label="Отметить все найденные" title="Все найденные, на всех страницах" checked="@AllMarked" @onchange="e => MarkAll((bool)e.Value!)" disabled="@(Busy || Hits.Count == 0)" /></th>
-                    <th style="width:118px">Получено</th><th style="width:@(ShowsFound ? 15 : 17)%">Ящик</th><th style="width:@(ShowsFound ? 15 : 22)%">Отправитель</th><th>Тема</th>
-                    @if (ShowsFound) { <th style="width:17%" title="Какое из искомых слов нашлось и где">Найдено</th> }
-                    <th style="width:@(ShowsFound ? 9 : 14)%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
+                    <th style="width:118px">Получено</th>
+                    @if (IsPair) { <th style="width:92px" title="1 — «Где искать», 2 — второй список">Направление</th> }
+                    <th style="width:@(ShowsFound ? 12 : 14)%">Ящик</th><th style="width:@(ShowsFound ? 12 : 15)%">Отправитель</th><th style="width:@(ShowsFound ? 12 : 15)%">Получатель</th><th>Тема</th>
+                    @if (ShowsFound) { <th style="width:12%" title="Какое из искомых слов нашлось и где">Найдено</th> }
+                    <th style="width:@(ShowsFound ? 7 : 10)%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
                 </tr></thead>
                 <tbody>
                     @foreach (var h in Hits.Skip(_page * PageSize).Take(PageSize))
                     {
                         <tr @key="h" class="@(ReferenceEquals(h, _sel) ? "selected" : "") @(Gone(h) ? "mail-gone" : "")" @onclick="() => Select(h)">
                             <td @onclick:stopPropagation="true"><input type="checkbox" aria-label="Отметить письмо" checked="@_marked.Contains(h)" disabled="@(Busy || Gone(h))" @onchange="e => Mark(h, (bool)e.Value!)" /></td>
-                            <td>@h.ReceivedText</td><td title="@h.Mailbox">@h.Mailbox</td><td title="@h.SenderText">@h.SenderText</td>
+                            <td>@h.ReceivedText</td>
+                            @if (IsPair) { <td title="@h.Direction">@h.Direction</td> }
+                            <td title="@h.MailboxText">@h.MailboxText</td><td title="@h.SenderText">@h.SenderText</td><td title="@h.To">@h.To</td>
                             <td title="@h.SubjectText">@if (h.State.Length > 0) { <span class="sbadge @(h.State.StartsWith("не ") ? "sev-warn" : "sev-none")" title="@h.State">@h.State</span> } @h.SubjectText</td>
                             @if (ShowsFound) { <td title="@h.Found">@h.Found</td> }
                             <td title="@h.Place">@h.Place</td><td>@h.SizeText</td><td>@h.AttachText</td>
                         </tr>
                     }
-                    @if (Hits.Count == 0) { <tr><td colspan="9" class="muted" style="white-space:normal">@(Busy ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.")</td></tr> }
+                    @if (Hits.Count == 0) { <tr><td colspan="11" class="muted" style="white-space:normal">@(Busy ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.")</td></tr> }
                 </tbody>
             </table>
         </div>
@@ -133,7 +146,9 @@
                     <div class="small"><span class="muted">От:</span> @Spans(Marks(s.SenderText, _shown.Sender))</div>
                     <div class="small"><span class="muted">Кому:</span> @Spans(Marks(_open?.To is { Length: > 0 } to ? to : s.To, _shown.Recipient))</div>
                     @if (_open?.Cc is { Length: > 0 } cc) { <div class="small"><span class="muted">Копия:</span> @Spans(Marks(cc, _shown.Recipient))</div> }
-                    <div class="small"><span class="muted">Получено:</span> @s.ReceivedText, @s.SizeText · @s.Mailbox, @s.Place</div>
+                    @if (_open?.Bcc is { Length: > 0 } bcc) { <div class="small"><span class="muted">Скрытая копия:</span> @Spans(Marks(bcc, _shown.Recipient))</div> }
+                    @if (s.Direction.Length > 0) { <div class="small"><span class="muted">Направление:</span> @s.Direction</div> }
+                    <div class="small"><span class="muted">Получено:</span> @s.ReceivedText, @s.SizeText · @s.MailboxText, @s.Place</div>
                     @if (s.MessageId.Length > 0) { <div class="small muted">@s.MessageId</div> }
                 </div>
                 @if (_open is null)

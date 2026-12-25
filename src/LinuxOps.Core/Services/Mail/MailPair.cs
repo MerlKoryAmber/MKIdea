@@ -127,12 +127,17 @@ public sealed class MailPair
     /// </summary>
     public static async Task<MailPair> Resolve(MailServer server, IReadOnlyList<MailBox> first, IReadOnlyList<MailBox> second, bool groups, Action<string>? progress, CancellationToken ct)
     {
+        if (server.Current || server.Directory.Length > 0) return await Resolve(() => MailDirectory.Connect(server), first, second, groups, progress, ct);
+        return groups ? throw new InvalidOperationException("Для групп рассылки нужен контроллер домена: укажите его в «Подключение…» или снимите галку.") : new MailPair(first, second);
+    }
+
+    /// <summary>connect — чем подключиться к AD: веб входит через LDAPS из своих настроек.</summary>
+    public static async Task<MailPair> Resolve(Func<LdapConnection> connect, IReadOnlyList<MailBox> first, IReadOnlyList<MailBox> second, bool groups, Action<string>? progress, CancellationToken ct)
+    {
         var pair = new MailPair(first, second);
-        if (!server.Current && server.Directory.Length == 0)
-            return groups ? throw new InvalidOperationException("Для групп рассылки нужен контроллер домена: укажите его в «Подключение…» или снимите галку.") : pair;
         // при сбое на полпути списки остались бы дополнены частично — работаем с отдельным экземпляром
         var full = new MailPair(first, second);
-        var work = Task.Factory.StartNew(() => full.Load(server, groups, progress, ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        var work = Task.Factory.StartNew(() => full.Load(connect, groups, progress, ct), ct, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
             await work.WaitAsync(TimeSpan.FromMinutes(groups ? 15 : 2), ct);
@@ -147,9 +152,9 @@ public sealed class MailPair
         }
     }
 
-    private void Load(MailServer server, bool groups, Action<string>? progress, CancellationToken ct)
+    private void Load(Func<LdapConnection> connect, bool groups, Action<string>? progress, CancellationToken ct)
     {
-        using var ldap = MailDirectory.Connect(server);
+        using var ldap = connect();
         var root = MailDirectory.Value(MailDirectory.Read(ldap, "", "(objectClass=*)", SearchScope.Base, ["defaultNamingContext"], ct).FirstOrDefault()
             ?? throw new InvalidOperationException("контроллер домена не ответил на запрос"), "defaultNamingContext");
         string[] attrs = ["mail", "proxyAddresses", "legacyExchangeDN"];
