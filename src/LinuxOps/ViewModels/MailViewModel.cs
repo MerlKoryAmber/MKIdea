@@ -18,7 +18,14 @@ public sealed record MailPeriod(string Title, int? Days);
 /// <summary>Строка списка: письмо и отметка для действий.</summary>
 public partial class MailRow(MailHit hit, Action changed) : ObservableObject
 {
-    public MailHit Hit => hit;
+    public MailHit Hit
+    {
+        get => hit;
+        // письмо убрали не из всех ящиков: строка остаётся за оставшимися копиями
+        set { hit = value; OnPropertyChanged(); OnPropertyChanged(nameof(State)); }
+    }
+    /// <summary>Письмо и его копии в других ящиках.</summary>
+    public IEnumerable<MailHit> All => hit.Copies.Prepend(hit);
     [ObservableProperty] private bool isChecked;
     public string State { get => hit.State; set { hit.State = value; OnPropertyChanged(); } }
     public bool Deleted => hit.State.StartsWith(DeletedPrefix, StringComparison.Ordinal);
@@ -73,6 +80,12 @@ public partial class MailViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ScopeHint), nameof(NeedsScopeValue))]
     private MailScope scope;
     [ObservableProperty] private string scopeValue = "";
+    /// <summary>Искать переписку ящиков из «Где искать» со вторым списком.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NotPair))]
+    private bool pairMode;
+    [ObservableProperty] private string withList = "";
+    [ObservableProperty] private bool withGroups;
     [ObservableProperty] private MailPeriod? period;
     [ObservableProperty] private string dateFrom = "";
     [ObservableProperty] private string dateTo = "";
@@ -113,6 +126,7 @@ public partial class MailViewModel : ObservableObject
     [ObservableProperty] private bool allChecked;
     [ObservableProperty] private bool hasStates;
     [ObservableProperty] private bool hasFound;
+    [ObservableProperty] private bool hasDirection;
 
     public ObservableCollection<MailSavedQuery> Queries { get; } = new();
     [ObservableProperty]
@@ -131,6 +145,7 @@ public partial class MailViewModel : ObservableObject
 
     public string CheckedText => CheckedCount > 0 ? $"Отмечено: {CheckedCount}" : "";
     public string ScopeHint => Scope.Hint;
+    public bool NotPair => !PairMode;
     public bool NeedsScopeValue => Scope.Kind != MailDirectory.All;
     public string EmptyText => Busy || Hits.Count > 0 ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.";
 
@@ -196,13 +211,15 @@ public partial class MailViewModel : ObservableObject
         var q = value.Query;
         (Anywhere, Sender, Recipient, Subject, Text, Attachment, MessageId, Folder) = (q.Anywhere, q.Sender, q.Recipient, q.Subject, q.Text, q.Attachment, q.MessageId, q.Folder);
         Words = WordModes.First(w => w.Mode == q.Words);
+        (PairMode, WithGroups) = (q.With.Length > 0, q.WithGroups);
+        if (PairMode) WithList = q.With.Replace("; ", "\r\n");
         (HasAttachments, Archive, Recoverable) = (q.HasAttachments, q.Archive, q.Recoverable);
         MinSize = q.MinSizeKb > 0 ? q.MinSizeKb.ToString() : "";
         _queryName = value.BuiltIn ? "" : value.Name;
         _applying = false;
     }
 
-    private static readonly HashSet<string> QueryFields = [nameof(Scope), nameof(ScopeValue), nameof(DateFrom), nameof(DateTo), nameof(Anywhere), nameof(Words), nameof(Sender), nameof(Recipient),
+    private static readonly HashSet<string> QueryFields = [nameof(Scope), nameof(ScopeValue), nameof(PairMode), nameof(WithList), nameof(WithGroups), nameof(DateFrom), nameof(DateTo), nameof(Anywhere), nameof(Words), nameof(Sender), nameof(Recipient),
         nameof(Subject), nameof(Text), nameof(Attachment), nameof(HasAttachments), nameof(MinSize), nameof(MessageId), nameof(Folder), nameof(Archive), nameof(Recoverable)];
 
     /// <summary>Условия поправили — это уже не выбранный запрос: его имя не показываем, а повторный выбор вернёт исходные поля.</summary>
@@ -272,12 +289,14 @@ public partial class MailViewModel : ObservableObject
         void Plain(string name, string value) { if (value.Length > 0) all.Add(new((all.Count > 0 ? "\n" : "") + name + ": " + value, false)); }
         Plain("Сделано", h.State);
         Plain("Найдено", h.Found);
+        Plain("Направление", h.Direction);
         Line("Тема", h.SubjectText, MailQuery.Split(q.Subject));
         Line("От", h.SenderText, MailQuery.Split(q.Sender));
         Line("Кому", c?.To ?? h.To, MailQuery.Split(q.Recipient));
         Line("Копия", c?.Cc ?? "", MailQuery.Split(q.Recipient));
+        Line("Скрытая копия", c?.Bcc ?? "", MailQuery.Split(q.Recipient));
         Line("Вложения", c is not null ? string.Join("; ", c.Attachments) : h.Attachments, MailQuery.Split(q.Attachment));
-        Plain("Получено", $"{h.ReceivedText}, {h.SizeText}, ящик {h.Mailbox}, {h.Place}");
+        Plain("Получено", $"{h.ReceivedText}, {h.SizeText}, {(h.Copies.Count > 0 ? "ящики" : "ящик")} {h.MailboxText}, {h.Place}");
         all.Add(new("\n\n", false));
         if (c is null) all.Add(new(row.ReadError.Length > 0 ? "Текст не прочитан: " + row.ReadError : row.Deleted ? "Письмо удалено." : "Читаю текст…", false));
         else if (c.Body.Length == 0) all.Add(new("Текста в письме нет.", false));
@@ -340,9 +359,16 @@ public partial class MailViewModel : ObservableObject
     {
         var size = 0;
         if (MinSize.Trim().Length > 0 && (!int.TryParse(MinSize.Trim(), out size) || size < 0)) throw new InvalidOperationException($"Размер — целое число в КБ, а не «{MinSize}».");
+        var with = "";
+        if (PairMode)
+        {
+            if (WithList.Trim().Length == 0) throw new InvalidOperationException("Укажите адреса второго списка или снимите галку «Переписка с другим списком».");
+            with = string.Join("; ", MailDirectory.Parse(WithList).Select(b => b.Address));
+        }
         var q = new MailQuery
         {
-            From = ParseDate(DateFrom, "с"), To = ParseDate(DateTo, "по"), Anywhere = Anywhere, Words = Words.Mode, Sender = Sender, Recipient = Recipient, Subject = Subject, Text = Text,
+            With = with, WithGroups = PairMode && WithGroups,
+            From = ParseDate(DateFrom, "с"), To = ParseDate(DateTo, "по"), Anywhere = Anywhere, Words = Words.Mode, Sender = PairMode ? "" : Sender, Recipient = PairMode ? "" : Recipient, Subject = Subject, Text = Text,
             Attachment = Attachment, HasAttachments = HasAttachments, MinSizeKb = size, MessageId = MessageId, Folder = Folder, Archive = Archive, Recoverable = Recoverable
         };
         return q.Problem() is { } bad ? throw new InvalidOperationException(bad) : q;
@@ -373,6 +399,7 @@ public partial class MailViewModel : ObservableObject
         _server = server;
         _shown = q;
         HasFound = q.ShowsFound;
+        HasDirection = q.With.Length > 0;
         Summary = Problems = "";
         Status = "Список ящиков…";
         _cts = new CancellationTokenSource();
@@ -383,11 +410,13 @@ public partial class MailViewModel : ObservableObject
         {
             var boxes = await MailDirectory.Find(server, kind, value, token);
             if (boxes.Count == 0) throw new InvalidOperationException("Ящиков не найдено: " + where);
-            Status = $"Ящиков: {boxes.Count}, ищу…";
             var ui = Application.Current.Dispatcher;
+            var pair = q.With.Length == 0 ? null : await MailPair.Resolve(server, boxes, MailDirectory.Parse(q.With), q.WithGroups,
+                m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) Status = m; }), token);
+            Status = $"Ящиков: {pair?.Boxes.Count ?? boxes.Count}, ищу…";
             var report = await Task.Run(() => MailSearch.Run(server, where, boxes, q,
                 m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) (Status, Progress) = ("ищу…", m); }),
-                part => ui.BeginInvoke(() => { if (Busy) Show(part); }), token));
+                part => ui.BeginInvoke(() => { if (Busy) Show(part); }), token, pair));
             _report = report;
             // письмо, которое открыли, пока шёл поиск, остаётся открытым и второй раз не читается
             var (open, read) = (Selected?.Hit.Id, Hits.Where(r => r.Content is not null).ToList());
@@ -429,219 +458,5 @@ public partial class MailViewModel : ObservableObject
             Status = "Отчёт сохранён: " + dlg.FileName;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { AppDialog.Info(OwnerWin(), "Отчёт не сохранён: " + ex.Message, "Mail"); }
-    }
-
-    // ---------- журнал доставки, выгрузка, удаление ----------
-
-    /// <summary>Сервер для окон, которым поиск не нужен: где искали или сохранённое подключение.</summary>
-    private MailServer? Server()
-    {
-        if (_server.Ready) return _server;
-        if (!DefaultsStore.Mail.Ready && !MailDialogs.Connection(OwnerWin())) return null;
-        ShowConnection();
-        return DefaultsStore.Mail is { Ready: true } s ? s : null;
-    }
-
-    [RelayCommand(CanExecute = nameof(NotBusy))]
-    private void Track()
-    {
-        if (Server() is not { } s) return;
-        var h = Selected?.Hit;
-        var byId = h is { MessageId.Length: > 0 };
-        // письмо могло прийти позже отправки или пролежать в очереди — берём сутки в обе стороны
-        var q = byId ? new MailTrackQuery { MessageId = h!.MessageId, From = h.Received.Date.AddDays(-1), To = h.Received.Date.AddDays(1) }
-            : new MailTrackQuery { From = DateTime.Today.AddDays(-7), To = DateTime.Today };
-        new MailTrackWindow(s, q, byId) { Owner = OwnerWin() }.ShowDialog();
-    }
-
-    [RelayCommand(CanExecute = nameof(NotBusy))]
-    private void ExportBoxes()
-    {
-        if (Server() is not { } s) return;
-        var boxes = Hits.Where(r => r.IsChecked).Select(r => r.Hit.Mailbox);
-        if (!boxes.Any() && Selected is { } one) boxes = [one.Hit.Mailbox];
-        new MailPstWindow(s, boxes.Distinct(StringComparer.OrdinalIgnoreCase)) { Owner = OwnerWin() }.ShowDialog();
-    }
-
-    private static string NewFolder(string parent) => Path.Combine(parent, $"mail-{DateTime.Now:yyyyMMdd-HHmmss}");
-    private static string Lines(IEnumerable<MailActionResult> list) => string.Join("\n", list.Take(300).Select(r =>
-        $"{(r.Error.Length == 0 ? "OK" : "ОШИБКА: " + r.Error)} | {r.Hit.Mailbox} | {r.Hit.Place} | {r.Hit.ReceivedText} | {r.Hit.SenderText} | {r.Hit.SubjectText} | {r.Hit.MessageId}"));
-    private static string Errors(IReadOnlyCollection<MailActionResult> bad) => bad.Count == 0 ? "" : "\n\nНе выполнено: " + bad.Count + "\n"
-        + string.Join("\n", bad.GroupBy(b => b.Error).OrderByDescending(g => g.Count()).Take(5).Select(g => $"• {g.Key} — {g.Count()}"));
-
-    /// <summary>Общая обвязка: занятость, «Стоп», ход в строке состояния.</summary>
-    private async Task Act(string status, Func<Action<string>, CancellationToken, Task> action)
-    {
-        Busy = true;
-        Status = status;
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        var ui = Application.Current.Dispatcher;
-        try { await action(m => ui.BeginInvoke(() => { if (Busy) Status = token.IsCancellationRequested ? "Останавливаю…" : m; }), token); }
-        catch (Exception ex) { AppDialog.Info(OwnerWin(), "Не выполнено: " + MailSearch.Why(ex), "Mail"); }
-        finally
-        {
-            HasStates = Hits.Any(r => r.State.Length > 0);
-            Busy = false;
-            Status = "";
-            _cts.Dispose();
-            _cts = null;
-            ShowDetails();
-            _ = ReadText();
-        }
-    }
-
-    [RelayCommand(CanExecute = nameof(CanAct))]
-    private async Task ExportEml()
-    {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
-        var dlg = new OpenFolderDialog { Title = $"Папка для писем: {rows.Count}" };
-        if (rows.Count == 0 || dlg.ShowDialog(OwnerWin()) != true) return;
-        var folder = NewFolder(dlg.FolderName);
-        await Act("Выгружаю…", async (progress, token) =>
-        {
-            var list = await Export(rows, folder, progress, token);
-            var bad = list.Where(r => r.Error.Length > 0).ToList();
-            if (AppDialog.Confirm(OwnerWin(), $"Выгружено писем: {list.Count - bad.Count} из {list.Count}\n{folder}{Errors(bad)}\n\nОткрыть папку?", "Mail"))
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe") { ArgumentList = { folder } });
-        });
-    }
-
-    /// <summary>Отмеченные письма, а без отметок — все найденные, в один файл PST на этом компьютере.</summary>
-    [RelayCommand(CanExecute = nameof(CanPst))]
-    private async Task ExportPst()
-    {
-        var marked = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
-        var rows = marked.Count > 0 ? marked : Hits.Where(r => !r.Deleted).ToList();
-        var size = rows.Sum(r => r.Hit.Size) / 1048576.0;
-        var dlg = new SaveFileDialog { Title = $"В PST: {(marked.Count > 0 ? "отмеченные письма" : "все найденные письма")}, {rows.Count} (около {size:0.#} МБ)", Filter = "Файл данных Outlook (*.pst)|*.pst",
-            FileName = $"mail-{DateTime.Now:yyyyMMdd-HHmm}.pst", DefaultExt = ".pst", AddExtension = true };
-        if (dlg.ShowDialog(OwnerWin()) != true) return;
-        await Act("Пишу PST…", async (progress, token) =>
-        {
-            var hits = rows.Select(r => r.Hit).ToList();
-            List<MailActionResult> list;
-            try
-            {
-                list = await Task.Run(async () =>
-                {
-                    using var ews = new EwsClient(_server);
-                    return await MailPstFile.Save(hits, dlg.FileName, (h, ct) => MailActions.Mime(ews, h, ct), progress, token);
-                });
-            }
-            catch (Exception ex)
-            {
-                Log("Mail: письма в PST", "FAIL", $"Файл не записан: {ex.Message}", $"Файл: {dlg.FileName}\nУчётка: {_server.Account}", "export");
-                throw;
-            }
-            for (var i = 0; i < rows.Count; i++) if (list[i].Error.Length == 0) rows[i].State = "в PST";
-            var bad = list.Where(r => r.Error.Length > 0).ToList();
-            var ok = list.Count - bad.Count;
-            Log("Mail: письма в PST", bad.Count == 0 ? "OK" : "WARN", $"Записано писем: {ok} из {list.Count}", $"Файл: {dlg.FileName}\nУчётка: {_server.Account}\n{Lines(list)}", "export");
-            if (ok == 0) { AppDialog.Info(OwnerWin(), $"Файл не создан: ни одно письмо не записано.{Errors(bad)}", "Mail"); return; }
-            if (AppDialog.Confirm(OwnerWin(), $"Записано писем: {ok} из {list.Count}\n{dlg.FileName}{Errors(bad)}\n\nВ Outlook: «Файл» → «Открыть и экспортировать» → «Открыть файл данных Outlook».\n\nПоказать файл в папке?", "Mail"))
-                System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\"");
-        });
-    }
-
-    private async Task<List<MailActionResult>> Export(List<MailRow> rows, string folder, Action<string> progress, CancellationToken token)
-    {
-        var list = await Task.Run(() => MailActions.ExportEml(_server, rows.Select(r => r.Hit).ToList(), folder, progress, token));
-        for (var i = 0; i < rows.Count; i++) if (list[i].Error.Length == 0) rows[i].State = "выгружено";
-        var ok = list.Count(r => r.Error.Length == 0);
-        Log("Mail: выгрузка .eml", ok == list.Count ? "OK" : "WARN", $"Выгружено писем: {ok} из {list.Count}", $"Папка: {folder}\nУчётка: {_server.Account}\n{Lines(list)}", "export");
-        return list;
-    }
-
-    [RelayCommand(CanExecute = nameof(CanAct))]
-    private async Task Delete()
-    {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
-        if (rows.Count == 0 || MailDialogs.Delete(OwnerWin(), rows.Select(r => r.Hit).ToList()) is not { } plan) return;
-        await Act("Удаляю…", async (progress, token) =>
-        {
-            var skipped = new List<MailActionResult>();
-            var folder = "";
-            if (plan.ExportTo.Length > 0)
-            {
-                folder = NewFolder(plan.ExportTo);
-                // что не выгрузилось — не удаляем
-                skipped = (await Export(rows, folder, m => progress("Сначала копия: " + m), token)).Where(r => r.Error.Length > 0).Select(r => r with { Error = "копия не выгружена, письмо не тронуто: " + r.Error }).ToList();
-            }
-            var go = rows.Where(r => !skipped.Any(s => ReferenceEquals(s.Hit, r.Hit))).Select(r => r.Hit).ToList();
-            var list = (await Task.Run(() => MailActions.Delete(_server, go, plan.Hard, m => progress("Удаляю: " + m), token))).Concat(skipped).ToList();
-            var byHit = new Dictionary<MailHit, MailRow>(ReferenceEqualityComparer.Instance);
-            foreach (var r in rows) byHit[r.Hit] = r;
-            foreach (var r in list)
-            {
-                var row = byHit[r.Hit];
-                row.State = r.Error.Length > 0 ? "не удалено: " + r.Error : MailRow.DeletedPrefix + (plan.Hard ? " безвозвратно" : ", можно восстановить") + (folder.Length > 0 ? ", есть копия" : "");
-                if (r.Error.Length == 0) row.IsChecked = false;
-            }
-            var bad = list.Where(r => r.Error.Length > 0).ToList();
-            Log(plan.Hard ? "Mail: удаление безвозвратно" : "Mail: удаление", bad.Count == 0 ? "OK" : "WARN", $"Удалено писем: {list.Count - bad.Count} из {list.Count}",
-                $"Копия: {(folder.Length > 0 ? folder : "нет")}\nУчётка: {_server.Account}\n{Lines(list)}", "delete");
-            AppDialog.Info(OwnerWin(), $"Удалено писем: {list.Count - bad.Count} из {list.Count}" + (folder.Length > 0 ? $"\nКопия: {folder}" : "") + Errors(bad)
-                + "\n\nЧто удалено — в столбце «Сделано», в отчёте и в History.", "Mail");
-        });
-    }
-
-    [RelayCommand(CanExecute = nameof(CanAct))]
-    private async Task DeleteAttachments()
-    {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted && r.Hit.HasAttachments).ToList();
-        if (rows.Count == 0) { AppDialog.Info(OwnerWin(), "У отмеченных писем нет вложений.", "Mail"); return; }
-        (List<MailAttachment> Found, List<string> Errors)? got = null;
-        await Act("Читаю вложения…", async (progress, token) =>
-        {
-            try { got = await Task.Run(() => MailAttachments.List(_server, rows.Select(r => r.Hit).ToList(), progress, token)); }
-            catch (OperationCanceledException) { }
-        });
-        if (got is not { } list) return;
-        if (list.Found.Count == 0) { AppDialog.Info(OwnerWin(), "Вложений нет." + (list.Errors.Count > 0 ? $" Не прочитано писем: {list.Errors.Count}\n{list.Errors[0]}" : ""), "Mail"); return; }
-        var window = new MailAttachWindow(list.Found, list.Errors, Attachment) { Owner = OwnerWin() };
-        if (window.ShowDialog() != true || window.Plan is not { } plan) return;
-        await Act("Удаляю вложения…", async (progress, token) =>
-        {
-            var skipped = new List<MailAttachmentResult>();
-            var folder = "";
-            if (plan.ExportTo.Length > 0)
-            {
-                folder = NewFolder(plan.ExportTo);
-                var mails = rows.Where(r => plan.Files.Any(f => ReferenceEquals(f.Hit, r.Hit))).ToList();
-                var bad = (await Export(mails, folder, m => progress("Сначала копия: " + m), token)).Where(r => r.Error.Length > 0).ToList();
-                skipped = plan.Files.SelectMany(f => bad.Where(b => ReferenceEquals(b.Hit, f.Hit)).Select(b => new MailAttachmentResult(f, "копия не выгружена, письмо не тронуто: " + b.Error))).ToList();
-            }
-            var go = plan.Files.Where(f => !skipped.Any(s => ReferenceEquals(s.Attachment, f))).ToList();
-            var results = (await Task.Run(() => MailAttachments.Delete(_server, go, plan.Note, m => progress("Удаляю вложения: " + m), token))).Concat(skipped).ToList();
-            foreach (var row in rows)
-            {
-                var mine = results.Where(r => ReferenceEquals(r.Attachment.Hit, row.Hit)).ToList();
-                if (mine.Count == 0) continue;
-                var gone = mine.Where(r => r.Error.Length == 0).Select(r => r.Attachment).ToList();
-                var left = list.Found.Where(f => ReferenceEquals(f.Hit, row.Hit) && !gone.Contains(f)).ToList();
-                row.Hit.Attachments = string.Join("; ", left.Select(f => f.Name));
-                row.Hit.HasAttachments = left.Any(f => !f.Inline);
-                row.State = (gone.Count > 0 ? "убраны вложения: " + string.Join("; ", gone.Select(f => f.Name)) + (folder.Length > 0 ? ", есть копия" : "") : "")
-                    + (gone.Count > 0 && gone.Count < mine.Count ? "; " : "") + (gone.Count < mine.Count ? "вложения не убраны: " + mine.First(r => r.Error.Length > 0).Error : "");
-                row.Content = null; // состав вложений и текст изменились
-                row.Refresh();
-            }
-            var failed = results.Where(r => r.Error.Length > 0).ToList();
-            var warned = results.Count(r => r.Warning.Length > 0);
-            var ok = results.Count - failed.Count;
-            Log("Mail: удаление вложений", failed.Count + warned == 0 ? "OK" : "WARN", $"Удалено вложений: {ok} из {results.Count}",
-                $"Копия: {(folder.Length > 0 ? folder : "нет")}\nСтрока в письме: {(plan.Note ? "да" : "нет")}\nУчётка: {_server.Account}\n" + string.Join("\n", results.Take(300).Select(r =>
-                    $"{(r.Error.Length == 0 ? "OK" : "ОШИБКА: " + r.Error)}{(r.Warning.Length > 0 ? " (" + r.Warning + ")" : "")} | {r.Attachment.Name} | {r.Attachment.SizeText} | {r.Attachment.Hit.Mailbox} | {r.Attachment.Hit.ReceivedText} | {r.Attachment.Hit.SubjectText} | {r.Attachment.Hit.MessageId}")), "delete");
-            AppDialog.Info(OwnerWin(), $"Удалено вложений: {ok} из {results.Count}. Письма остались в ящиках." + (folder.Length > 0 ? $"\nКопия: {folder}" : "")
-                + (warned > 0 ? $"\nСтрока в письмо не добавлена: {warned}" : "")
-                + (failed.Count > 0 ? "\n\nНе удалено: " + failed.Count + "\n" + string.Join("\n", failed.GroupBy(f => f.Error).Take(5).Select(g => $"• {g.Key} — {g.Count()}")) : ""), "Mail");
-        });
-    }
-
-    internal static void Log(string action, string status, string preview, string detail, string mode = "read")
-    {
-        try { HistoryStore.Append([new HistoryEntry { Mode = mode, Host = "Exchange", Action = action, Status = status, Preview = preview, Detail = detail }]); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { CrashLog.Write("История: " + action, ex); }
     }
 }

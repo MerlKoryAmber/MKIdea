@@ -9,7 +9,7 @@ namespace LinuxOps.Views;
 /// <summary>Окна вкладки «Mail»: подключение к Exchange и подтверждение удаления.</summary>
 public static class MailDialogs
 {
-    public sealed record DeletePlan(bool Hard, string ExportTo);
+    public sealed record DeletePlan(bool Hard, string ExportTo, List<MailHit> Hits);
     internal static string ExportTo { get; private set; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "LinuxOps-mail");
 
     /// <summary>Создаёт папку для копии и запоминает её. Возвращает текст ошибки или null.</summary>
@@ -23,7 +23,7 @@ public static class MailDialogs
     }
 
     /// <summary>Подтверждение удаления: что удаляем, как и куда положить копию. null — отказались.</summary>
-    public static DeletePlan? Delete(Window owner, IReadOnlyList<MailHit> hits)
+    public static DeletePlan? Delete(Window owner, IReadOnlyList<MailHit> rows)
     {
         var window = new Window
         {
@@ -41,10 +41,28 @@ public static class MailDialogs
         }
         T Named<T>(T c, string id) where T : FrameworkElement { AutomationProperties.SetAutomationId(c, id); return c; }
 
-        var boxes = hits.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        Named(Line($"Писем: {hits.Count}, ящиков: {boxes}"), "MailDelSummary").FontWeight = FontWeights.SemiBold;
-        var groups = hits.GroupBy(h => (h.SenderText, h.SubjectText)).OrderByDescending(g => g.Count()).ToList();
+        // одно письмо может лежать в нескольких ящиках: удаляем из отмеченных
+        var all = rows.SelectMany(h => h.Copies.Prepend(h)).ToList();
+        var hits = all;
+        var summary = Named(Line(""), "MailDelSummary");
+        summary.FontWeight = FontWeights.SemiBold;
+        var groups = rows.GroupBy(h => (h.SenderText, h.SubjectText)).OrderByDescending(g => g.Count()).ToList();
         Named(Line(string.Join("\n", groups.Take(6).Select(g => $"• {g.Key.SubjectText} — {g.Key.SenderText}: {g.Count()}")) + (groups.Count > 6 ? $"\n… и ещё разных писем: {groups.Count - 6}" : ""), "MutedBrush", 12), "MailDelList");
+
+        var picks = new List<CheckBox>();
+        if (all.Count > rows.Count)
+        {
+            Line("Письма лежат в нескольких ящиках. Удалить из отмеченных:");
+            var list = new StackPanel();
+            foreach (var g in all.GroupBy(h => h.Mailbox, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var pick = Named(new CheckBox { Content = new TextBlock { Text = $"{g.Key} — писем: {g.Count()}" }, Tag = g.Key, IsChecked = true, Margin = new Thickness(0, 2, 0, 2) }, "MailDelBox");
+                AutomationProperties.SetName(pick, g.Key);
+                picks.Add(pick);
+                list.Children.Add(pick);
+            }
+            root.Children.Add(new ScrollViewer { Content = list, MaxHeight = 130, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 8) });
+        }
 
         var soft = Named(new RadioButton { Content = "С возможностью восстановления", IsChecked = true, Margin = new Thickness(0, 4, 0, 2) }, "MailDelSoft");
         var hard = Named(new RadioButton { Content = "Безвозвратно", Margin = new Thickness(0, 4, 0, 2) }, "MailDelHard");
@@ -52,7 +70,7 @@ public static class MailDialogs
         Line("Письма уйдут в «Восстановить удалённые элементы» Outlook, пока не выйдет срок хранения базы (обычно 14 дней).", "MutedBrush", 11.5).Margin = new Thickness(22, 0, 0, 2);
         root.Children.Add(hard);
         Line("Вернуть нельзя, кроме резервной копии. При включённом удержании ящика Exchange сохранит свою копию.", "MutedBrush", 11.5).Margin = new Thickness(22, 0, 0, 8);
-        var inDumpster = hits.Count(h => h.InRecoverable);
+        var inDumpster = all.Count(h => h.InRecoverable);
         if (inDumpster > 0) Line($"Уже лежат в восстановимых: {inDumpster}. Их удаляет только «Безвозвратно».", "WarnBrush", 12);
 
         var copy = Named(new CheckBox { Content = "Сначала выгрузить копию в .eml — невыгруженные письма не удаляются", IsChecked = true, Margin = new Thickness(0, 0, 0, 6) }, "MailDelCopy");
@@ -72,7 +90,7 @@ public static class MailDialogs
         row.Children.Add(folder);
         root.Children.Add(row);
 
-        Line($"Чтобы подтвердить, введите число писем: {hits.Count}");
+        var ask = Line("");
         var number = Named(new TextBox { Height = 28, Width = 120, HorizontalAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 8) }, "MailDelNumber");
         AutomationProperties.SetName(number, "Число писем");
         root.Children.Add(number);
@@ -88,7 +106,16 @@ public static class MailDialogs
         var cancel = Btn("Отмена", "MailDelCancel", "Btn");
         ok.IsEnabled = false;
         cancel.IsCancel = true;
-        number.TextChanged += (_, _) => ok.IsEnabled = number.Text.Trim() == hits.Count.ToString();
+        void Count()
+        {
+            hits = picks.Count == 0 ? all : all.Where(h => picks.Any(p => p.IsChecked == true && h.Mailbox.Equals((string)p.Tag, StringComparison.OrdinalIgnoreCase))).ToList();
+            summary.Text = $"Писем: {hits.Count}, ящиков: {hits.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase).Count()}" + (all.Count > rows.Count ? $" (разных писем: {rows.Count})" : "");
+            ask.Text = $"Чтобы подтвердить, введите число писем: {hits.Count}";
+            ok.IsEnabled = hits.Count > 0 && number.Text.Trim() == hits.Count.ToString();
+        }
+        foreach (var p in picks) { p.Checked += (_, _) => Count(); p.Unchecked += (_, _) => Count(); }
+        number.TextChanged += (_, _) => Count();
+        Count();
         copy.Checked += (_, _) => folder.IsEnabled = browse.IsEnabled = true;
         copy.Unchecked += (_, _) => folder.IsEnabled = browse.IsEnabled = false;
         DeletePlan? plan = null;
@@ -99,7 +126,7 @@ public static class MailDialogs
             {
                 if (PrepareFolder(to) is { } bad) { error.Text = bad; return; }
             }
-            plan = new DeletePlan(hard.IsChecked == true, to);
+            plan = new DeletePlan(hard.IsChecked == true, to, hits);
             window.DialogResult = true;
         };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };

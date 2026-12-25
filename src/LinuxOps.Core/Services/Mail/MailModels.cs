@@ -14,6 +14,10 @@ public sealed record MailQuery
     /// <summary>Слово или фраза где угодно: тема, текст, отправитель, получатели, имя вложения — достаточно одного совпадения.</summary>
     public string Anywhere { get; init; } = "";
     public MailWords Words { get; init; }
+    /// <summary>Второй список: искать переписку между ним и ящиками из «Где искать». Пусто — обычный поиск. Адреса — как в MailDirectory.Parse.</summary>
+    public string With { get; init; } = "";
+    /// <summary>Считать адресатами и тех, кому письмо пришло через группу рассылки (по сегодняшнему составу).</summary>
+    public bool WithGroups { get; init; }
     public string Sender { get; init; } = "";
     public string Recipient { get; init; } = "";
     public string Subject { get; init; } = "";
@@ -69,7 +73,7 @@ public sealed record MailQuery
     {
         if (From is { } f && To is { } t && f.Date > t.Date) return "Дата «с» позже даты «по».";
         if (From is null && To is null && MinSizeKb <= 0 && !HasAttachments
-            && new[] { Anywhere, Sender, Recipient, Subject, Text, Attachment, MessageId }.All(s => Split(s).Length == 0))
+            && new[] { With, Anywhere, Sender, Recipient, Subject, Text, Attachment, MessageId }.All(s => Split(s).Length == 0))
             return "Задайте хотя бы одно условие: слово, период, отправителя, получателя, тему, текст, вложение или размер.";
         return null;
     }
@@ -85,6 +89,11 @@ public sealed record MailQuery
             MailWords.All => " (все слова)", MailWords.Any => " (любое из слов)", _ => ""
         };
         Add("везде" + how, Anywhere);
+        if (With.Trim().Length > 0)
+        {
+            var list = With.Split(['\r', '\n', ';', ',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            p.Add($"переписка в обе стороны со списком ({list.Length}): {string.Join(", ", list.Take(20))}{(list.Length > 20 ? $" и ещё {list.Length - 20}" : "")}{(WithGroups ? ", включая группы рассылки" : "")}");
+        }
         Add("отправитель", Sender);
         Add("получатель", Recipient);
         Add("тема", Subject);
@@ -122,6 +131,8 @@ public sealed record MailHit
     public string SenderAddress { get; init; } = "";
     public string To { get; init; } = "";
     public DateTime Received { get; init; }
+    /// <summary>Когда отправлено (UTC): у копий одного письма совпадает.</summary>
+    public DateTime Sent { get; init; }
     public long Size { get; init; }
     public bool HasAttachments { get; set; }
     /// <summary>Имена вложений — читаются, только когда нужны для отбора.</summary>
@@ -131,6 +142,12 @@ public sealed record MailHit
     public bool InFile { get; init; }
     /// <summary>Какое слово нашлось и где: «Moose — в файле; Jely Fish — тема, текст».</summary>
     public string Found { get; init; } = "";
+
+    /// <summary>Переписка между списками: «1 → 2», «2 → 1», «1 ↔ 2», при группе — «1 → 2, через sales@…».</summary>
+    public string Direction { get; init; } = "";
+    /// <summary>Это же письмо в других ящиках (только в переписке между списками).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<MailHit> Copies { get; set; } = [];
+    public string MailboxText => Copies.Count == 0 ? Mailbox : string.Join("; ", Copies.Select(c => c.Mailbox).Prepend(Mailbox).Distinct(StringComparer.OrdinalIgnoreCase));
 
     /// <summary>Что с письмом сделали из LinuxOps — в список и отчёт.</summary>
     public string State { get; set; } = "";
@@ -160,7 +177,9 @@ public sealed class MailReport
     public MailQuery Query { get; init; } = new();
     public List<MailHit> Hits { get; init; } = [];
     public List<MailBoxResult> Boxes { get; init; } = [];
-    public int Requested { get; init; }
+    public int Requested { get; set; }
+    /// <summary>Оговорки ко всему поиску, а не к одному ящику.</summary>
+    public List<string> Notes { get; init; } = [];
     public bool Truncated { get; set; }
     public bool Cancelled { get; set; }
 
@@ -171,16 +190,17 @@ public sealed class MailReport
             var with = Boxes.Count(b => b.Found > 0);
             var failed = Boxes.Count(b => b.Error.Length > 0);
             var partial = Boxes.Count(b => b.Error.Length == 0 && b.Notes.Length > 0);
-            return $"Найдено писем: {Hits.Count}, ящиков с ними: {with} из {Requested}"
+            var copies = Hits.Sum(h => h.Copies.Count);
+            return $"Найдено писем: {Hits.Count}{(copies > 0 ? $" (с копиями в других ящиках: {Hits.Count + copies})" : "")}, ящиков с ними: {with} из {Requested}"
                 + (failed > 0 ? $" · не проверены: {failed}" : "") + (partial > 0 ? $" · проверены частично: {partial}" : "")
                 + (Truncated ? $" · остановлено на пределе {Query.Limit}, результат неполный" : "") + (Cancelled ? " · остановлено, результат неполный" : "");
         }
     }
 
     /// <summary>Что не проверено — чтобы «ничего не найдено» не читалось как «писем нет».</summary>
-    public string ProblemsText => string.Join("\n", Boxes.Where(b => !b.Complete).Take(20).Select(b => $"{b.Box.Address}: {(b.Error.Length > 0 ? b.Error : b.Notes)}"))
+    public string ProblemsText => string.Join("\n", Notes.Concat(Boxes.Where(b => !b.Complete).Take(20).Select(b => $"{b.Box.Address}: {(b.Error.Length > 0 ? b.Error : b.Notes)}")))
         + (Boxes.Count(b => !b.Complete) is > 20 and var n ? $"\n… и ещё {n - 20} — полностью в отчёте" : "");
 }
 
 /// <summary>Содержимое письма для просмотра.</summary>
-public sealed record MailContent(string From, string To, string Cc, string Subject, string Body, List<string> Attachments);
+public sealed record MailContent(string From, string To, string Cc, string Subject, string Body, List<string> Attachments, string Bcc = "");

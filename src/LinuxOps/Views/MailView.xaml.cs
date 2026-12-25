@@ -33,6 +33,7 @@ public partial class MailView : UserControl
             case nameof(MailViewModel.NotBusy): AllBox.IsEnabled = vm.NotBusy; break;
             case nameof(MailViewModel.HasStates): StateColumn.Width = vm.HasStates ? 170 : 0; break;
             case nameof(MailViewModel.HasFound): FoundColumn.Width = vm.HasFound ? 170 : 0; break;
+            case nameof(MailViewModel.HasDirection): DirectionColumn.Width = vm.HasDirection ? 100 : 0; break;
             case nameof(MailViewModel.Details): ShowLetter(vm.Details); break;
         }
     }

@@ -62,6 +62,18 @@
               <TextBox Text="{Binding ScopeValue, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="110"
                        VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailScopeValue" AutomationProperties.Name="Ящики, группа, OU или база"/>
             </StackPanel>
+            <CheckBox Content="Переписка с другим списком" IsChecked="{Binding PairMode}" Margin="0,10,0,0" AutomationProperties.AutomationId="MailPair"
+                      ToolTip="Найти письма, которые люди из двух списков отправляли друг другу. Человек может быть в обоих списках"/>
+            <StackPanel Visibility="{Binding PairMode, Converter={StaticResource BoolVis}}">
+              <TextBlock Text="Второй список: адреса по одному в строке или через «;»" Style="{StaticResource Lbl}" TextWrapping="Wrap"/>
+              <TextBox Text="{Binding WithList, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="110"
+                       VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailWith" AutomationProperties.Name="Второй список"/>
+              <TextBlock Text="Первый список — «Где искать». Ищем письма в обе стороны: «Кому», «Копия», «Скрытая копия». Письма самому себе не показываем." FontSize="11.5"
+                         Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+              <CheckBox Content="И письма через группы рассылки" IsChecked="{Binding WithGroups}" Margin="0,8,0,0" AutomationProperties.AutomationId="MailWithGroups"/>
+              <TextBlock Text="Письмо на группу, где состоит человек из списка. Состав групп — сегодняшний, а не на дату письма. Нужен контроллер домена в «Подключение…»." FontSize="11.5"
+                         Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+            </StackPanel>
             <TextBlock Text="Искать везде" Style="{StaticResource Lbl}"/>
             <TextBox Text="{Binding Anywhere, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
                      AutomationProperties.AutomationId="MailAnywhere" AutomationProperties.Name="Искать везде"
@@ -84,10 +96,10 @@
                        AutomationProperties.AutomationId="MailDateTo" AutomationProperties.Name="Дата по" ToolTip="дд.мм.гггг включительно; пусто — без ограничения"/>
             </Grid>
             <TextBlock Text="Отправитель" Style="{StaticResource Lbl}"/>
-            <TextBox Text="{Binding Sender, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+            <TextBox Text="{Binding Sender, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}" IsEnabled="{Binding NotPair}"
                      AutomationProperties.AutomationId="MailSender" AutomationProperties.Name="Отправитель" ToolTip="Часть адреса или имени; несколько — через «;»"/>
             <TextBlock Text="Получатель" Style="{StaticResource Lbl}"/>
-            <TextBox Text="{Binding Recipient, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
+            <TextBox Text="{Binding Recipient, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}" IsEnabled="{Binding NotPair}"
                      AutomationProperties.AutomationId="MailRecipient" AutomationProperties.Name="Получатель" ToolTip="Кому, копия и скрытая копия; несколько — через «;». Медленнее: адреса сверяются у каждого подошедшего письма"/>
             <TextBlock Text="Тема" Style="{StaticResource Lbl}"/>
             <TextBox Text="{Binding Subject, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Fld}"
@@ -181,8 +193,22 @@
                 </GridViewColumn>
                 <GridViewColumn x:Name="StateColumn" Header="Сделано" Width="0" DisplayMemberBinding="{Binding State}"/>
                 <GridViewColumn Header="Получено" Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"/>
-                <GridViewColumn Header="Ящик" Width="130" DisplayMemberBinding="{Binding Hit.Mailbox}"/>
+                <GridViewColumn x:Name="DirectionColumn" Header="Направление" Width="0">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.Direction}" ToolTip="1 — «Где искать», 2 — второй список" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Header="Ящик" Width="130">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.MailboxText}" ToolTip="{Binding Hit.MailboxText}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
                 <GridViewColumn Header="Отправитель" Width="135" DisplayMemberBinding="{Binding Hit.SenderText}"/>
+                <GridViewColumn Header="Получатель" Width="135">
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.To}" ToolTip="{Binding Hit.To}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
                 <GridViewColumn Header="Тема" Width="150" DisplayMemberBinding="{Binding Hit.SubjectText}"/>
                 <GridViewColumn x:Name="FoundColumn" Header="Найдено" Width="0">
                   <GridViewColumn.CellTemplate>

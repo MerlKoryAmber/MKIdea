@@ -121,6 +121,7 @@ public sealed class EwsClient : IDisposable
         "ErrorMailboxStoreUnavailable" or "ErrorMailboxMoveInProgress" => "база ящика недоступна или ящик переносится",
         "ErrorServerBusy" => "сервер занят (ограничение нагрузки Exchange)",
         "ErrorItemNotFound" => "письма уже нет",
+        "ErrorRestrictionTooLong" => "слишком много значений в условиях поиска — сократите списки слов, тем или адресов",
         "ErrorInvalidAttachmentId" or "ErrorAttachmentNotFound" => "вложения уже нет",
         _ => text.Length > 0 ? $"{text} ({code})" : code
     };

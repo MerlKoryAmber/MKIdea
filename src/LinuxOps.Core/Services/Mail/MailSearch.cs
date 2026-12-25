@@ -9,7 +9,7 @@ namespace LinuxOps.Services.Mail;
 /// Поиск писем по ящикам Exchange. Только чтение: письма не меняются и не помечаются прочитанными.
 /// Условия проверяет сам Exchange (точно, частью слова); имя вложения и адрес получателя он по условию не находит — их сверяем здесь.
 /// </summary>
-public static class MailSearch
+public static partial class MailSearch
 {
     public const string StoreMail = "Почта", StoreArchive = "Архив", StoreRecoverable = "Удалённые (восстановимые)";
     private const int Parallel = 4, FoldersPerCall = 10, PageSize = 100, ItemsPerGet = 50, ItemsWithBody = 10;
@@ -18,14 +18,18 @@ public static class MailSearch
     private sealed record Folder(XElement Id, string Path, string Store);
 
     public static async Task<MailReport> Run(MailServer server, string scope, IReadOnlyList<MailBox> boxes, MailQuery q,
-        Action<string>? progress, Action<IReadOnlyList<MailHit>>? found, CancellationToken ct)
+        Action<string>? progress, Action<IReadOnlyList<MailHit>>? found, CancellationToken ct, MailPair? pair = null)
     {
         if (q.Problem() is { } bad) throw new InvalidOperationException(bad);
+        if (q.With.Trim().Length > 0 && pair is null) throw new InvalidOperationException("Поиск переписки между списками здесь не поддерживается.");
+        if (pair is not null) boxes = pair.Boxes;
         var report = new MailReport { Server = new Uri(server.Url).Host, Account = server.Account, Scope = scope, Query = q, Requested = boxes.Count };
         using var ews = new EwsClient(server);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var hits = new ConcurrentBag<MailHit>();
         var results = new ConcurrentBag<MailBoxResult>();
+        var rest = new ConcurrentBag<MailHit>(); // переписка: письма из тех же ящиков, где адресат не виден
+        var absent = new ConcurrentBag<string>();
         var total = 0;
         var state = new MailProgress(boxes.Count);
         // ход — по часам, а не по событиям: долгий ответ Exchange не выглядит зависанием
@@ -59,7 +63,14 @@ public static class MailSearch
                             found?.Invoke(part);
                         }
                         if (take < page.Count) { report.Truncated = true; stop.Cancel(); }
-                    }, token);
+                    }, token, pair, rest.Add);
+                }
+                // во втором списке бывают внешние адреса: их писем на сервере нет, но в ящиках другой стороны они найдутся
+                catch (EwsException ex) when (pair is not null && ex.Code == "ErrorNonExistentMailbox")
+                {
+                    absent.Add(box.Address);
+                    state.Finish(box.Address);
+                    return;
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { notes.Add("поиск остановлен — ящик проверен не полностью"); }
                 catch (EwsException ex) when (ex.Code is "Unauthorized" or "Redirect" || ex.Code.StartsWith("Http", StringComparison.Ordinal))
@@ -85,10 +96,25 @@ public static class MailSearch
         // ни один ящик не проверен — это ошибка подключения, а не «писем нет»
         if (fatal is not null && !results.Any(r => r.Error.Length == 0 && r.Notes.Length == 0)) throw fatal;
         // ящики, до которых не дошла очередь, в отчёте должны быть видны как непроверенные
-        var seen = results.Select(r => r.Box.Address).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = results.Select(r => r.Box.Address).Concat(absent).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var b in boxes.Where(b => !seen.Contains(b.Address))) results.Add(new MailBoxResult(b, 0, 0, fatal is null ? "не проверялся: поиск остановлен раньше" : "не проверялся: " + fatal.Message, ""));
-        report.Boxes.AddRange(results.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
-        report.Hits.AddRange(hits.OrderByDescending(h => h.Received));
+        IEnumerable<MailHit> all = hits;
+        IEnumerable<MailBoxResult> checkedBoxes = results;
+        if (pair is not null)
+        {
+            var doubtful = MailPair.Doubtful(hits, rest);
+            var contents = await Contents(ews, doubtful, progress, ct);
+            if (contents.Count < doubtful.Count) report.Notes.Add($"копии писем не сверены ({doubtful.Count - contents.Count}) — показаны отдельными строками");
+            var merged = pair.Merge(hits, rest, contents.GetValueOrDefault);
+            all = merged;
+            var by = merged.SelectMany(h => h.Copies.Prepend(h)).ToLookup(h => h.Mailbox, StringComparer.OrdinalIgnoreCase);
+            checkedBoxes = results.Select(r => r with { Found = by[r.Box.Address].Count(), Bytes = by[r.Box.Address].Sum(h => h.Size) });
+            if (pair.Note.Length > 0) report.Notes.Add(pair.Note);
+            if (!absent.IsEmpty) report.Notes.Add($"нет ящика на этом сервере ({absent.Count}), их письма искали в ящиках другой стороны: {string.Join(", ", absent.Order(StringComparer.OrdinalIgnoreCase).Take(20))}{(absent.Count > 20 ? "…" : "")}");
+            report.Requested -= absent.Count;
+        }
+        report.Boxes.AddRange(checkedBoxes.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
+        report.Hits.AddRange(all.OrderByDescending(h => h.Received));
         report.FinishedAt = DateTime.Now;
         return report;
     }
@@ -106,7 +132,7 @@ public static class MailSearch
 
     // ---------- один ящик ----------
 
-    private static async Task Box(EwsClient ews, MailBox box, MailQuery q, List<string> notes, MailProgress state, Action<List<MailHit>> add, CancellationToken ct)
+    private static async Task Box(EwsClient ews, MailBox box, MailQuery q, List<string> notes, MailProgress state, Action<List<MailHit>> add, CancellationToken ct, MailPair? pair, Action<MailHit> aside)
     {
         var folders = await Folders(ews, box.Address, "msgfolderroot", StoreMail, ct);
         if (q.Archive) await Extra("archivemsgfolderroot", StoreArchive);
@@ -160,17 +186,21 @@ public static class MailSearch
 
         async Task Pass(MailQuery pass, string[][] names)
         {
-            foreach (var chunk in folders.Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null);
+            // длинный список отправителей Exchange в один запрос не берёт — спрашиваем частями
+            var parts = SenderParts(pass, pair);
+            for (var n = 0; n < parts.Count; n++)
+                foreach (var chunk in folders.Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null, parts[n], parts.Count > 1 ? $"отправители, часть {n + 1} из {parts.Count}: " : "");
 
-            async Task Scan(List<Folder> left, DateTime? from, DateTime? to)
+            async Task Scan(List<Folder> left, DateTime? from, DateTime? to, IReadOnlyList<string> senders, string part)
             {
-                var restriction = Restriction(pass, from, to);
+                var restriction = pair is null ? Restriction(pass with { Sender = string.Join(';', senders) }, from, to) : Restriction(pass with { Sender = "" }, from, to, senders);
                 var size = pass.HasWords ? IndexLimit : PageSize;
                 var dense = new List<(Folder Folder, DateTime Mid)>();
+                var tooLong = new List<Folder>();
                 var what = names.Length > 0 ? "имена вложений" : pass.HasWords ? "поиск по словам" : "поиск по условиям";
                 for (var offset = 0; left.Count > 0; offset += size)
                 {
-                    state.Stage(box.Address, $"{what}, {At(left[0])}, жду ответа Exchange");
+                    state.Stage(box.Address, $"{part}{what}, {At(left[0])}, жду ответа Exchange");
                     var r = await ews.Call(new XElement(M + "FindItem", new XAttribute("Traversal", "Shallow"), Shape,
                         new XElement(M + "IndexedPageItemView", new XAttribute("MaxEntriesReturned", size), new XAttribute("Offset", offset), new XAttribute("BasePoint", "Beginning")),
                         restriction is null ? null : new XElement(restriction),
@@ -183,6 +213,8 @@ public static class MailSearch
                         var a = i < answers.Count ? answers[i] : null;
                         if (a is null || (string?)a.Attribute("ResponseClass") == "Error")
                         {
+                            // предел условий зависит и от длины адресов: не взял столько — спрашиваем половинами
+                            if (senders.Count > 1 && (string?)a?.Element(M + "ResponseCode") is "ErrorRestrictionTooLong" or "ErrorInternalServerError") { tooLong.Add(left[i]); continue; }
                             notes.Add($"папка «{left[i].Path}»: {(a is null ? "нет ответа" : EwsClient.Explain((string?)a.Element(M + "ResponseCode") ?? "", (string?)a.Element(M + "MessageText") ?? ""))}");
                             continue;
                         }
@@ -195,8 +227,8 @@ public static class MailSearch
                         }
                         var page = root?.Element(T + "Items")?.Elements().Select(e => Hit(e, box.Address, left[i])).Where(h => !seen.Contains(h.Id)).ToList() ?? [];
                         if (page.Count > 0) state.Stage(box.Address, $"{(names.Length > 0 ? "сверяю имена вложений" : "читаю найденные письма")}, {At(left[i])}");
-                        if (page.Count > 0 && (q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.HasWords))
-                            page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), n => state.Read(box.Address, n), ct);
+                        if (page.Count > 0 && (pair is not null || q.Recipient.Trim().Length > 0 || q.Attachment.Trim().Length > 0 || names.Length > 0 || pass.HasWords))
+                            page = await Refine(ews, box.Address, page, pass, q, names, notes, (w, label) => InFiles(left[i], w, label), n => state.Read(box.Address, n), ct, pair, aside);
                         else
                         {
                             state.Read(box.Address, page.Count);
@@ -209,10 +241,12 @@ public static class MailSearch
                     }
                     left = next;
                 }
+                if (tooLong.Count > 0)
+                    foreach (var half in senders.Chunk((senders.Count + 1) / 2)) await Scan(tooLong, from, to, half, part);
                 foreach (var (folder, mid) in dense)
                 {
-                    await Scan([folder], mid, to);
-                    await Scan([folder], from, mid);
+                    await Scan([folder], mid, to, senders, part);
+                    await Scan([folder], from, mid, senders, part);
                 }
             }
         }
@@ -249,7 +283,7 @@ public static class MailSearch
     private static XElement Distinguished(string id) => new(T + "DistinguishedFolderId", new XAttribute("Id", id));
 
     private static XElement Shape => new(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
-        new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:DateTimeReceived", "item:Size", "item:HasAttachments", "item:DisplayTo", "message:From", "message:InternetMessageId" }.Select(Field), Prop("0x5D02")));
+        new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:DateTimeReceived", "item:DateTimeSent", "item:Size", "item:HasAttachments", "item:DisplayTo", "message:From", "message:InternetMessageId" }.Select(Field), Prop("0x5D02")));
 
     /// <summary>Папки с письмами вместе с корнем. Календарь, контакты, задачи и пустые папки пропускаются.</summary>
     private static async Task<List<Folder>> Folders(EwsClient ews, string mailbox, string root, string store, CancellationToken ct)
@@ -276,40 +310,6 @@ public static class MailSearch
         }
     }
 
-    // ---------- условия ----------
-
-    private static readonly string[] SenderProps = ["0x5D02", "0x5D01", "0x0042", "0x0C1A", "0x0065", "0x0C1F"];
-
-    /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами.</summary>
-    internal static XElement? Restriction(MailQuery q, DateTime? partFrom = null, DateTime? partTo = null)
-    {
-        var all = new List<XElement>();
-        XElement Cmp(string op, string field, string value) => new(T + op, Field(field), new XElement(T + "FieldURIOrConstant", new XElement(T + "Constant", new XAttribute("Value", value))));
-        XElement Has(XElement field, string v) => new(T + "Contains", new XAttribute("ContainmentMode", "Substring"), new XAttribute("ContainmentComparison", "IgnoreCase"),
-            field, new XElement(T + "Constant", new XAttribute("Value", v)));
-        XElement Any(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "Or", l);
-        XElement Every(IEnumerable<XElement> parts) => parts.ToList() is var l && l.Count == 1 ? l[0] : new XElement(T + "And", l);
-        static string Utc(DateTime d) => MailQuery.Iso(DateTime.SpecifyKind(d, DateTimeKind.Local).ToUniversalTime());
-
-        if (q.From is { } f) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:DateTimeReceived", Utc(f.Date)));
-        if (q.To is { } t) all.Add(Cmp("IsLessThan", "item:DateTimeReceived", Utc(t.Date.AddDays(1))));
-        if (partFrom is { } pf) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:DateTimeReceived", MailQuery.Iso(pf)));
-        if (partTo is { } pt) all.Add(Cmp("IsLessThan", "item:DateTimeReceived", MailQuery.Iso(pt)));
-        if (q.MinSizeKb > 0) all.Add(Cmp("IsGreaterThanOrEqualTo", "item:Size", (q.MinSizeKb * 1024L).ToString(CultureInfo.InvariantCulture)));
-        if (q.HasAttachments || MailQuery.Split(q.Attachment).Length > 0) all.Add(Cmp("IsEqualTo", "item:HasAttachments", "true"));
-        // везде: 0x0E04 / 0x0E03 — «Кому» и «Копия», как их видно в письме
-        if (q.Terms(q.Anywhere) is { Length: > 0 } words)
-            all.Add(Any(words.Select(set => Every(set.Select(s => Any(SenderProps.Concat(["0x0E04", "0x0E03"]).Select(p => Has(Prop(p), s)).Append(Has(Field("item:Subject"), s)).Append(Has(Field("item:Body"), s))))))));
-        // отправитель: адрес и имя, «от имени» и фактический (0x5D02/0x5D01 — SMTP, 0x0042/0x0C1A — имена, 0x0065/0x0C1F — адрес внешних)
-        if (MailQuery.Split(q.Sender) is { Length: > 0 } senders)
-            all.Add(Any(senders.SelectMany(s => SenderProps.Select(p => Has(Prop(p), s)))));
-        if (MailQuery.Split(q.Subject) is { Length: > 0 } subjects) all.Add(Any(subjects.Select(s => Has(Field("item:Subject"), s))));
-        if (MailQuery.Split(q.MessageId) is { Length: > 0 } ids) all.Add(Any(ids.Select(s => Cmp("IsEqualTo", "message:InternetMessageId", "<" + s.Trim('<', '>') + ">"))));
-        // текст — последним: остальные условия дешевле и сужают выборку
-        if (q.Terms(q.Text) is { Length: > 0 } texts) all.Add(Any(texts.Select(set => Every(set.Select(s => Has(Field("item:Body"), s))))));
-        return all.Count == 0 ? null : new XElement(M + "Restriction", all.Count == 1 ? all[0] : new XElement(T + "And", all));
-    }
-
     private static MailHit Hit(XElement e, string mailbox, Folder folder)
     {
         var from = e.Element(T + "From")?.Element(T + "Mailbox");
@@ -324,6 +324,7 @@ public static class MailSearch
             SenderName = (string?)from?.Element(T + "Name") ?? "", SenderAddress = address,
             To = (string?)e.Element(T + "DisplayTo") ?? "",
             Received = DateTime.TryParse((string?)e.Element(T + "DateTimeReceived"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var d) ? d.ToLocalTime() : default,
+            Sent = DateTime.TryParse((string?)e.Element(T + "DateTimeSent"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var sent) ? sent : default,
             Size = long.TryParse((string?)e.Element(T + "Size"), out var s) ? s : 0,
             HasAttachments = (string?)e.Element(T + "HasAttachments") == "true",
             MessageId = (string?)e.Element(T + "InternetMessageId") ?? ""
@@ -333,14 +334,14 @@ public static class MailSearch
     private static MailMatch.Parts Known(MailHit h) => new(h.Subject, h.SenderText, [h.To], [], null);
 
     /// <summary>Отбор по адресам получателей и именам вложений: читаем их у кандидатов, прошедших остальные условия. full — условия целиком: по ним называем найденное слово.</summary>
-    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, MailQuery full, string[][] alsoNames, List<string> notes, Func<string, bool, Task<HashSet<string>>> inFiles, Action<int> read, CancellationToken ct)
+    private static async Task<List<MailHit>> Refine(EwsClient ews, string mailbox, List<MailHit> page, MailQuery q, MailQuery full, string[][] alsoNames, List<string> notes, Func<string, bool, Task<HashSet<string>>> inFiles, Action<int> read, CancellationToken ct, MailPair? pair, Action<MailHit> aside)
     {
         var rcpt = MailQuery.Split(q.Recipient);
         var att = MailQuery.Split(q.Attachment);
         var result = new List<MailHit>();
         var words = full.List(full.Anywhere).Concat(full.List(full.Text)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var bodies = q.HasWords; // текст нужен, чтобы сверить фразу и понять, в письме слово или в файле
-        string[] wanted = ["message:ToRecipients", "message:CcRecipients", "message:BccRecipients", "item:Attachments", .. bodies ? new[] { "message:Sender", "item:Body" } : []];
+        string[] wanted = ["message:ToRecipients", "message:CcRecipients", "message:BccRecipients", "item:Attachments", "message:From", .. bodies || pair is not null ? new[] { "message:Sender" } : [], .. bodies ? new[] { "item:Body" } : []];
         foreach (var chunk in page.Chunk(bodies ? ItemsWithBody : ItemsPerGet))
         {
             var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
@@ -351,7 +352,7 @@ public static class MailSearch
             for (var i = 0; i < chunk.Length; i++)
             {
                 var item = i < answers.Count ? answers[i].Element(M + "Items")?.Elements().FirstOrDefault() : null;
-                if (item is null && rcpt.Length + att.Length + alsoNames.Length == 0 && !q.ChecksPhrases && !chunk[i].HasAttachments)
+                if (item is null && pair is null && rcpt.Length + att.Length + alsoNames.Length == 0 && !q.ChecksPhrases && !chunk[i].HasAttachments)
                 {
                     // Exchange условие уже проверил, текст нужен был только для «Найдено»
                     result.Add(chunk[i] with { Found = MailMatch.Found(full, Known(chunk[i]), [], false) });
@@ -360,6 +361,15 @@ public static class MailSearch
                 if (item is null) { notes.Add($"письмо «{chunk[i].SubjectText}» от {chunk[i].ReceivedText} не прочитано — условия не сверены, в результат не попало"); continue; }
                 var people = People(item, "ToRecipients").Concat(People(item, "CcRecipients")).Concat(People(item, "BccRecipients")).ToList();
                 var names = AttachmentNames(item);
+                var direction = "";
+                if (pair is not null)
+                {
+                    direction = pair.Match(Addresses(item, "From").Append(chunk[i].SenderAddress).Concat(Addresses(item, "Sender")),
+                        Addresses(item, "ToRecipients").Concat(Addresses(item, "CcRecipients")).Concat(Addresses(item, "BccRecipients")).ToList());
+                    if (direction.Length == 0) { aside(chunk[i] with { To = string.Join("; ", people) }); continue; }
+                }
+                // у отправленных писем поиск отдаёт отправителя без SMTP-адреса — берём из самого письма
+                if (chunk[i].SenderAddress.Length == 0 && Addresses(item, "From").FirstOrDefault(a => a.Contains('@')) is { } smtp) chunk[i] = chunk[i] with { SenderAddress = smtp };
                 if (rcpt.Length > 0 && !rcpt.Any(w => people.Any(p => p.Contains(w, StringComparison.OrdinalIgnoreCase)))) continue;
                 if (att.Length > 0 && !att.Any(w => names.Any(n => MailQuery.NameMatches(n, w)))) continue;
                 var inFile = false;
@@ -383,7 +393,7 @@ public static class MailSearch
                 if (body is not null && chunk[i].HasAttachments && (inFile || words.Count > 1))
                     foreach (var w in MailMatch.Hidden(full, parts))
                         if (words.Count == 1 || w.Any(char.IsLetterOrDigit) && (await inFiles(w, true)).Contains(chunk[i].Id)) inside.Add(w);
-                result.Add(chunk[i] with { InFile = inFile, Found = MailMatch.Found(full, parts, inside, inFile && inside.Count == 0), Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
+                result.Add(chunk[i] with { Direction = direction, InFile = inFile, Found = MailMatch.Found(full, parts, inside, inFile && inside.Count == 0), Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
             }
         }
         return result;
@@ -391,6 +401,9 @@ public static class MailSearch
 
     private static IEnumerable<string> People(XElement item, string field) => item.Element(T + field)?.Elements(T + "Mailbox")
         .Select(m => new MailBox((string?)m.Element(T + "EmailAddress") ?? "", (string?)m.Element(T + "Name") ?? "").Display) ?? [];
+
+    private static IEnumerable<string> Addresses(XElement item, string field) => item.Element(T + field)?.Elements(T + "Mailbox")
+        .Select(m => (string?)m.Element(T + "EmailAddress") ?? "").Where(a => a.Length > 0) ?? [];
 
     private static List<string> AttachmentNames(XElement item) => item.Element(T + "Attachments")?.Elements()
         .Select(a => (string?)a.Element(T + "Name") ?? "").Where(n => n.Length > 0).ToList() ?? [];
@@ -402,11 +415,11 @@ public static class MailSearch
     {
         using var ews = new EwsClient(server);
         var r = await ews.Call(new XElement(M + "GetItem", new XElement(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"), new XElement(T + "BodyType", "Text"),
-                new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:Body", "item:Attachments", "message:From", "message:ToRecipients", "message:CcRecipients" }.Select(Field))),
+                new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:Body", "item:Attachments", "message:From", "message:ToRecipients", "message:CcRecipients", "message:BccRecipients" }.Select(Field))),
             new XElement(M + "ItemIds", new XElement(T + "ItemId", new XAttribute("Id", hit.Id)))), hit.Mailbox, ct);
         var item = r.Descendants(M + "Items").Elements().FirstOrDefault() ?? throw new EwsException("ErrorItemNotFound", "письма уже нет");
         return new MailContent(hit.SenderText, string.Join("; ", People(item, "ToRecipients")), string.Join("; ", People(item, "CcRecipients")),
-            (string?)item.Element(T + "Subject") ?? "", Tidy((string?)item.Element(T + "Body") ?? ""), AttachmentNames(item));
+            (string?)item.Element(T + "Subject") ?? "", Tidy((string?)item.Element(T + "Body") ?? ""), AttachmentNames(item), string.Join("; ", People(item, "BccRecipients")));
     }
 
     /// <summary>Письма из HTML приходят с десятками пустых строк подряд — оставляем одну.</summary>

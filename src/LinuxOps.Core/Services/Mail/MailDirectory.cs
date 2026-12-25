@@ -70,7 +70,7 @@ public static class MailDirectory
     public static string Why(Exception ex) => ex is LdapException l
         ? l.ErrorCode switch { 49 => "учётка не принята", 81 => "контроллер домена недоступен", _ => l.Message } : ex.Message;
 
-    private static LdapConnection Connect(MailServer s)
+    internal static LdapConnection Connect(MailServer s)
     {
         // под текущей учёткой имя не задаём: контроллер своего домена Windows находит сама
         if (s.Current && MailServer.LocalLogon) throw new InvalidOperationException("вы вошли в Windows локальной учёткой, домен не определить. Ищите по списку адресов или укажите учётку и контроллер в «Подключение…».");
@@ -98,7 +98,7 @@ public static class MailDirectory
         };
     }
 
-    private static List<SearchResultEntry> Read(LdapConnection c, string root, string filter, SearchScope scope, string[] attrs, CancellationToken ct)
+    internal static List<SearchResultEntry> Read(LdapConnection c, string root, string filter, SearchScope scope, string[] attrs, CancellationToken ct)
     {
         var list = new List<SearchResultEntry>();
         var page = new PageResultRequestControl(1000);
@@ -115,7 +115,7 @@ public static class MailDirectory
         }
     }
 
-    private static string Value(SearchResultEntry e, string name) => e.Attributes[name] is { Count: > 0 } a ? a[0] as string ?? "" : "";
+    internal static string Value(SearchResultEntry e, string name) => e.Attributes[name] is { Count: > 0 } a ? a[0] as string ?? "" : "";
 
     /// <summary>RFC 4515: введённое значение не должно менять фильтр.</summary>
     internal static string Escape(string v)

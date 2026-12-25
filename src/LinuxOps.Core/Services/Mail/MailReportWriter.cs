@@ -11,9 +11,9 @@ public static class MailReportWriter
     {
         var sb = new StringBuilder();
         void Row(params string[] cells) => sb.AppendLine(string.Join(";", cells.Select(Cell)));
-        Row("Ящик", "Где", "Папка", "Получено", "Отправитель", "Адрес отправителя", "Кому", "Тема", "Размер, байт", "Есть вложения", "Вложения", "Message-ID", "Действие", "Слово внутри файла", "Найдено");
+        Row("Ящик", "Где", "Папка", "Получено", "Отправитель", "Адрес отправителя", "Кому", "Тема", "Размер, байт", "Есть вложения", "Вложения", "Message-ID", "Действие", "Слово внутри файла", "Найдено", "Направление");
         foreach (var h in r.Hits)
-            Row(h.Mailbox, h.Store, h.Folder, h.ReceivedText, h.SenderName, h.SenderAddress, h.To, h.Subject, h.Size.ToString(), h.HasAttachments ? "да" : "", h.Attachments, h.MessageId, h.State, h.InFile ? "да" : "", h.Found);
+            Row(h.MailboxText, h.Store, h.Folder, h.ReceivedText, h.SenderName, h.SenderAddress, h.To, h.Subject, h.Size.ToString(), h.HasAttachments ? "да" : "", h.Attachments, h.MessageId, h.State, h.InFile ? "да" : "", h.Found, h.Direction);
         return sb.ToString();
     }
 
@@ -42,6 +42,8 @@ public static class MailReportWriter
         Fact("Учётка поиска", r.Account);
         Fact("Время", $"{r.StartedAt:dd.MM.yyyy HH:mm:ss} – {r.FinishedAt:HH:mm:ss}");
         sb.Append($"</dl><p><b>{E(r.Summary)}</b></p>");
+        foreach (var n in r.Notes) sb.Append($"<p class=warn>{E(n)}</p>");
+        var pair = r.Query.With.Trim().Length > 0;
         if (r.Boxes.Where(b => !b.Complete).ToList() is { Count: > 0 } bad)
         {
             sb.Append("<h2 class=warn>Проверены не полностью</h2><table><tr><th>Ящик<th>Причина</tr>");
@@ -50,9 +52,9 @@ public static class MailReportWriter
         }
         sb.Append("<h2>По ящикам</h2><table><tr><th>Ящик<th>Писем<th>Объём</tr>");
         foreach (var b in r.Boxes.Where(b => b.Found > 0)) sb.Append($"<tr><td>{E(b.Box.Display)}<td>{b.Found}<td>{b.Bytes / 1048576.0:0.0} МБ</tr>");
-        sb.Append("</table><h2>Письма</h2><table><tr><th>Получено<th>Ящик<th>Папка<th>Отправитель<th>Тема<th>Найдено<th>Размер<th>Вложения<th>Действие</tr>");
+        sb.Append($"</table><h2>Письма</h2><table><tr><th>Получено{(pair ? "<th>Направление" : "")}<th>Ящик<th>Папка<th>Отправитель<th>Получатель<th>Тема<th>Найдено<th>Размер<th>Вложения<th>Действие</tr>");
         foreach (var h in r.Hits)
-            sb.Append($"<tr><td>{E(h.ReceivedText)}<td>{E(h.Mailbox)}<td>{E(h.Place)}<td>{E(h.SenderText)}<td>{E(h.SubjectText)}<td>{E(h.Found)}<td>{E(h.SizeText)}<td>{E((h.Attachments.Length > 0 ? h.Attachments : h.AttachText) + (h.InFile && h.Attachments.Length > 0 ? " — слово внутри файла" : ""))}<td>{E(h.State)}</tr>");
+            sb.Append($"<tr><td>{E(h.ReceivedText)}{(pair ? "<td>" + E(h.Direction) : "")}<td>{E(h.MailboxText)}<td>{E(h.Place)}<td>{E(h.SenderText)}<td>{E(h.To)}<td>{E(h.SubjectText)}<td>{E(h.Found)}<td>{E(h.SizeText)}<td>{E((h.Attachments.Length > 0 ? h.Attachments : h.AttachText) + (h.InFile && h.Attachments.Length > 0 ? " — слово внутри файла" : ""))}<td>{E(h.State)}</tr>");
         return sb.Append("</table></html>").ToString();
     }
 
