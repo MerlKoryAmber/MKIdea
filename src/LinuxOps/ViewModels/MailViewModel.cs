@@ -362,8 +362,8 @@ public partial class MailViewModel : ObservableObject
         var with = "";
         if (PairMode)
         {
-            if (WithList.Trim().Length == 0) throw new InvalidOperationException("Укажите адреса второго списка или снимите галку «Переписка с другим списком».");
-            with = string.Join("; ", MailDirectory.Parse(WithList).Select(b => b.Address));
+            if (WithList.Trim().Length == 0) throw new InvalidOperationException("Заполните второй список или снимите галку «Переписка с другим списком».");
+            with = string.Join("; ", MailPair.Parse(WithList));
         }
         var q = new MailQuery
         {
@@ -411,7 +411,7 @@ public partial class MailViewModel : ObservableObject
             var boxes = await MailDirectory.Find(server, kind, value, token);
             if (boxes.Count == 0) throw new InvalidOperationException("Ящиков не найдено: " + where);
             var ui = Application.Current.Dispatcher;
-            var pair = q.With.Length == 0 ? null : await MailPair.Resolve(server, boxes, MailDirectory.Parse(q.With), q.WithGroups,
+            var pair = q.With.Length == 0 ? null : await MailPair.Resolve(server, boxes, MailPair.Parse(q.With), q.WithGroups,
                 m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) Status = m; }), token);
             Status = $"Ящиков: {pair?.Boxes.Count ?? boxes.Count}, ищу…";
             var report = await Task.Run(() => MailSearch.Run(server, where, boxes, q,

@@ -22,9 +22,9 @@ public static partial class MailSearch
         var parts = new List<IReadOnlyList<string>>();
         var now = new List<string>();
         var used = 0;
-        foreach (var s in pair is null ? MailQuery.Split(q.Sender) : pair.People.SelectMany(p => p.Names))
+        foreach (var s in pair is null ? MailQuery.Split(q.Sender) : pair.Senders)
         {
-            var cost = pair is null ? SenderProps.Length : PropsOf(s).Length;
+            var cost = pair is null || !MailPair.IsWhole(s) ? SenderProps.Length : PropsOf(s).Length;
             if (now.Count > 0 && used + cost > room) { parts.Add(now); (now, used) = ([], 0); }
             now.Add(s);
             used += cost;
@@ -33,7 +33,7 @@ public static partial class MailSearch
         return parts;
     }
 
-    /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами. senders — адреса целиком.</summary>
+    /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами. senders — для переписки: адреса целиком и части имён или адресов.</summary>
     internal static XElement? Restriction(MailQuery q, DateTime? partFrom = null, DateTime? partTo = null, IReadOnlyList<string>? senders = null)
     {
         var all = new List<XElement>();
@@ -55,7 +55,7 @@ public static partial class MailSearch
             all.Add(Any(words.Select(set => Every(set.Select(s => Any(SenderProps.Concat(["0x0E04", "0x0E03"]).Select(p => Has(Prop(p), s)).Append(Has(Field("item:Subject"), s)).Append(Has(Field("item:Body"), s))))))));
         // отправитель: адрес и имя, «от имени» и фактический (0x5D02/0x5D01 — SMTP, 0x0042/0x0C1A — имена, 0x0065/0x0C1F — адрес внешних)
         if (senders is { Count: > 0 })
-            all.Add(Any(senders.SelectMany(s => PropsOf(s).Select(p => new XElement(T + "Contains", new XAttribute("ContainmentMode", "FullString"), new XAttribute("ContainmentComparison", "IgnoreCase"),
+            all.Add(Any(senders.SelectMany(s => !MailPair.IsWhole(s) ? SenderProps.Select(p => Has(Prop(p), s)) : PropsOf(s).Select(p => new XElement(T + "Contains", new XAttribute("ContainmentMode", "FullString"), new XAttribute("ContainmentComparison", "IgnoreCase"),
                 Prop(p), new XElement(T + "Constant", new XAttribute("Value", s)))))));
         if (MailQuery.Split(q.Sender) is { Length: > 0 } names)
             all.Add(Any(names.SelectMany(s => SenderProps.Select(p => Has(Prop(p), s)))));

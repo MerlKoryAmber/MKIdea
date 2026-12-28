@@ -50,7 +50,7 @@ public sealed partial class WebSession
             LdapConnection Ad() => LdapAuth.OpenLookup(auth, _store.Unprotect(auth.AdLookupPasswordEnc));
             var boxes = await MailDirectory.Find(Ad, auth.AdServers, kind, value, ct);
             if (boxes.Count == 0) throw new InvalidOperationException("Ящиков не найдено: " + where);
-            var pair = q.With.Length == 0 ? null : await MailPair.Resolve(Ad, boxes, MailDirectory.Parse(q.With), q.WithGroups, progress, ct);
+            var pair = q.With.Length == 0 ? null : await MailPair.Resolve(Ad, boxes, MailPair.Parse(q.With), q.WithGroups, progress, ct);
             progress($"Ящиков: {pair?.Boxes.Count ?? boxes.Count}, ищу…");
             var report = await Task.Run(() => MailSearch.Run(server, where, boxes, q, progress, null, ct, pair), CancellationToken.None);
             _mail = server;

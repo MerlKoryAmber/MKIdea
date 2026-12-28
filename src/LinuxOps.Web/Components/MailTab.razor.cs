@@ -26,8 +26,8 @@ public partial class MailTab : IDisposable
         {
             From = From, To = To, Anywhere = Anywhere, Words = Words, Sender = Pair ? "" : Sender, Recipient = Pair ? "" : Recipient, Subject = Subject, Text = Text, Attachment = Attachment,
             HasAttachments = HasAttachments, MinSizeKb = Math.Max(0, MinSizeKb), MessageId = MessageId, Folder = Folder, Archive = Archive, Recoverable = Recoverable,
-            With = !Pair ? "" : With.Trim().Length > 0 ? string.Join("; ", MailDirectory.Parse(With).Select(b => b.Address))
-                : throw new InvalidOperationException("Укажите адреса второго списка или снимите галку «Переписка с другим списком»."),
+            With = !Pair ? "" : With.Trim().Length > 0 ? string.Join("; ", MailPair.Parse(With))
+                : throw new InvalidOperationException("Заполните второй список или снимите галку «Переписка с другим списком»."),
             WithGroups = Pair && WithGroups
         };
 

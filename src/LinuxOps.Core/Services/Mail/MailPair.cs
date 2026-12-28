@@ -1,10 +1,11 @@
 using System.DirectoryServices.Protocols;
+using System.Text.RegularExpressions;
 
 namespace LinuxOps.Services.Mail;
 
 /// <summary>
-/// Переписка между двумя списками: кто в каком списке и под какими адресами. Человек может быть в обоих.
-/// Письмо подходит, если отправитель из одного списка, а среди получателей есть другой человек из второго.
+/// Переписка ящиков (первый список) с адресами (второй). Ищем только в ящиках первого; второй — это то, что написано в «От» и «Кому»:
+/// адрес целиком либо кусок имени или адреса. Человек может быть в обоих. Письмо подходит, если отправитель из одного списка, а получатель — из другого.
 /// </summary>
 public sealed class MailPair
 {
@@ -21,23 +22,69 @@ public sealed class MailPair
     private readonly Dictionary<string, Person> _byName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<Person>> _groups = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<Person> _people = [];
+    /// <summary>Второй список: куски имён и адресов.</summary>
+    private readonly List<string> _parts = [];
 
     /// <summary>Что в сверке неполно — в итог поиска.</summary>
     public string Note { get; internal set; } = "";
     internal IReadOnlyList<Person> People => _people;
-    /// <summary>Ящики обоих списков, каждый человек один раз.</summary>
-    public IReadOnlyList<MailBox> Boxes => _people.Select(p => p.Box).ToList();
+    /// <summary>Где искать: ящики первого списка, каждый человек один раз.</summary>
+    public IReadOnlyList<MailBox> Boxes => _people.Where(p => p.First).Select(p => p.Box).ToList();
+    /// <summary>Кого спрашивать у Exchange в отправителях.</summary>
+    internal IEnumerable<string> Senders => _people.SelectMany(p => p.Names).Concat(_parts);
 
-    public MailPair(IEnumerable<MailBox> first, IEnumerable<MailBox> second)
+    /// <summary>second — как из <see cref="Parse"/>.</summary>
+    public MailPair(IEnumerable<MailBox> first, IEnumerable<string> second)
     {
         foreach (var b in first) Add(b).First = true;
-        foreach (var b in second) Add(b).Second = true;
+        foreach (var s in second)
+            if (IsWhole(s)) Add(new MailBox(s, "")).Second = true; else _parts.Add(s);
         Person Add(MailBox b)
         {
             if (_byName.TryGetValue(b.Address, out var p)) return p;
             _people.Add(p = new Person(b));
             return _byName[b.Address] = p;
         }
+    }
+
+    /// <summary>Адрес целиком (SMTP или внутренний /o=…) сверяется полностью, иначе ivan@x.ru нашёл бы и aivan@x.ru; остальное — как часть имени или адреса.</summary>
+    internal static bool IsWhole(string s) => s.StartsWith("/o=", StringComparison.OrdinalIgnoreCase) || Regex.IsMatch(s, @"^[^\s@]+@[^\s@]+\.[^\s@.]+$");
+
+    /// <summary>
+    /// Второй список, введённый вручную: по одному в строке или через «;». Имена бывают из нескольких слов и с запятой, поэтому пробел и запятая делят только адреса.
+    /// Из «Иванов Иван &lt;ivan@x.ru&gt;» берётся адрес.
+    /// </summary>
+    public static List<string> Parse(string text)
+    {
+        var list = new List<string>();
+        foreach (var line in text.Split([';', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var at = 0;
+            foreach (Match m in Regex.Matches(line, @"<\s*([^<>\s]+@[^<>\s]+)\s*>"))
+            {
+                // перед <адресом> — его имя; но там могли остаться и другие адреса через запятую
+                foreach (var part in line[at..m.Index].Split(',')) if (part.Contains('@')) Plain(part);
+                list.Add(m.Groups[1].Value);
+                at = m.Index + m.Length;
+            }
+            Plain(line[at..]);
+        }
+        void Plain(string s)
+        {
+            if (!s.Contains('@')) { list.Add(s.Trim(' ', ',')); return; }
+            foreach (var part in s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var words = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (!part.Contains('@')) list.Add(part);
+                else if (words.All(w => w.Contains('@'))) list.AddRange(words);
+                else throw new InvalidOperationException($"Второй список: «{part}» — имя и адрес вместе. Разделите их через «;» или оставьте одно.");
+            }
+        }
+        list = list.Select(s => s.Trim(' ', '<', '>', '"', '\'', '*')).Where(s => s.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (list.Count == 0) throw new InvalidOperationException("Укажите второй список: адреса, имена или их части.");
+        if (list.FirstOrDefault(s => s.Contains('*')) is { } star) throw new InvalidOperationException($"Второй список: «*» внутри не поддерживается ({star}). Напишите просто часть имени или адреса.");
+        if (list.FirstOrDefault(s => s.Length < 2 || !s.Any(char.IsLetterOrDigit)) is { } tiny) throw new InvalidOperationException($"Второй список: «{tiny}» — слишком коротко, подойдёт почти любое письмо.");
+        return list;
     }
 
     /// <summary>Другие адреса того же человека. Если под другим адресом он уже записан отдельно — это один человек.</summary>
@@ -62,26 +109,39 @@ public sealed class MailPair
             if (_groups.TryGetValue(n, out var set)) set.Add(member); else _groups[n] = [member];
     }
 
-    /// <summary>Направление или пусто. Группа рассылки — только если лично никто не указан.</summary>
-    internal string Match(IEnumerable<string> from, IReadOnlyCollection<string> to)
+    /// <summary>
+    /// Направление или пусто. mailbox — ящик, где лежит письмо: пришло от человека из второго списка — это «2 → 1», даже если ящика нет среди получателей
+    /// (скрытая копия, рассылка). sent — письмо из «Отправленных»: отправил ящик, даже если в «От» другой адрес (от имени отдела, внутренний /o=…).
+    /// Группа рассылки — только если лично никто не указан.
+    /// </summary>
+    internal string Match(string mailbox, IEnumerable<MailBox> from, IReadOnlyCollection<MailBox> to, bool sent = false)
     {
+        var senders = from.ToList();
+        var received = !sent && Known(mailbox) is { First: true } owner && !senders.Any(s => ReferenceEquals(Known(s), owner));
         // первым — «От»; фактический отправитель (письмо от имени другого) — только если «От» не из списков
-        foreach (var name in from)
+        foreach (var s in senders)
         {
-            if (!_byName.TryGetValue(name, out var s)) continue;
-            if (Way(s, to.Select(t => _byName.GetValueOrDefault(t)).OfType<Person>()) is { Length: > 0 } way) return way;
-            var via = to.Where(t => _groups.TryGetValue(t, out var g) && Way(s, g).Length > 0).ToList();
-            if (via.Count > 0) return $"{Way(s, via.SelectMany(t => _groups[t]))}, через {string.Join(", ", via)}";
+            var p = sent ? Known(mailbox) : Known(s);
+            var others = to.Where(r => !Same(s, r) && !(sent && ReferenceEquals(Known(r), p))).ToList(); // письма самому себе не показываем
+            var there = p is { First: true } && others.Any(InSecond);
+            var back = InSecond(s) && (received || others.Any(r => Known(r) is { First: true }));
+            if (there || back) return there && back ? Both : there ? There : Back;
+            if (p is not { First: true }) continue;
+            var via = to.Select(t => t.Address).Where(t => _groups.TryGetValue(t, out var g) && g.Any(m => !ReferenceEquals(m, p))).ToList();
+            if (via.Count > 0) return $"{There}, через {string.Join(", ", via)}";
         }
         return "";
     }
 
-    private static string Way(Person s, IEnumerable<Person> to)
-    {
-        var others = to.Where(r => !ReferenceEquals(r, s)).ToList(); // письма самому себе не показываем
-        var (there, back) = (s.First && others.Any(r => r.Second), s.Second && others.Any(r => r.First));
-        return there && back ? Both : there ? There : back ? Back : "";
-    }
+    private Person? Known(string name) => _byName.GetValueOrDefault(name);
+    /// <summary>У внешних вместо имени бывает сам адрес, иногда в кавычках.</summary>
+    private Person? Known(MailBox m) => Known(m.Address) ?? Known(m.Name.Trim(' ', '\'', '"'));
+
+    private bool Same(MailBox a, MailBox b) => a.Address.Length > 0 && a.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase) || Known(a) is { } p && ReferenceEquals(p, Known(b));
+
+    /// <summary>Куски сверяем с именем и SMTP-адресом; во внутреннем /o=… — служебные слова, общие для всех.</summary>
+    private bool InSecond(MailBox m) => Known(m) is { Second: true }
+        || _parts.Any(f => m.Name.Contains(f, StringComparison.OrdinalIgnoreCase) || m.Address.Contains('@') && m.Address.Contains(f, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Похоже на одно письмо: совпали Message-ID, тема и время отправки. Этого мало — бывают программы, у которых всё это одинаково у разных писем.</summary>
     private static string Key(MailHit h) => h.MessageId.Length > 0 && h.Sent != default ? $"{h.MessageId}\n{h.Subject}\n{h.Sent:O}" : $"id\n{h.Mailbox}\n{h.Id}";
@@ -120,19 +180,21 @@ public sealed class MailPair
     // ---------- Active Directory: другие адреса и группы ----------
 
     private const int Batch = 40;
+    private const string OnlyGiven = "другие адреса тех же людей не учтены, сверялись только указанные; письма, отправленные из ящика, надёжно находятся лишь в «Отправленных»";
 
     /// <summary>
-    /// Дополняет списки из AD (только чтение): остальные адреса людей и, если нужны группы, — почтовые группы, где они состоят, со вложенными.
+    /// Дополняет списки из AD (только чтение): остальные адреса людей и, если нужны группы, — почтовые группы, где состоят люди с полным адресом из второго списка, со вложенными.
     /// Без контроллера домена сверяются адреса как введены; для групп он обязателен.
     /// </summary>
-    public static async Task<MailPair> Resolve(MailServer server, IReadOnlyList<MailBox> first, IReadOnlyList<MailBox> second, bool groups, Action<string>? progress, CancellationToken ct)
+    public static async Task<MailPair> Resolve(MailServer server, IReadOnlyList<MailBox> first, IReadOnlyList<string> second, bool groups, Action<string>? progress, CancellationToken ct)
     {
         if (server.Current || server.Directory.Length > 0) return await Resolve(() => MailDirectory.Connect(server), first, second, groups, progress, ct);
-        return groups ? throw new InvalidOperationException("Для групп рассылки нужен контроллер домена: укажите его в «Подключение…» или снимите галку.") : new MailPair(first, second);
+        return groups ? throw new InvalidOperationException("Для групп рассылки нужен контроллер домена: укажите его в «Подключение…» или снимите галку.")
+            : new MailPair(first, second) { Note = "контроллер домена не задан: " + OnlyGiven };
     }
 
     /// <summary>connect — чем подключиться к AD: веб входит через LDAPS из своих настроек.</summary>
-    public static async Task<MailPair> Resolve(Func<LdapConnection> connect, IReadOnlyList<MailBox> first, IReadOnlyList<MailBox> second, bool groups, Action<string>? progress, CancellationToken ct)
+    public static async Task<MailPair> Resolve(Func<LdapConnection> connect, IReadOnlyList<MailBox> first, IReadOnlyList<string> second, bool groups, Action<string>? progress, CancellationToken ct)
     {
         var pair = new MailPair(first, second);
         // при сбое на полпути списки остались бы дополнены частично — работаем с отдельным экземпляром
@@ -141,13 +203,14 @@ public sealed class MailPair
         try
         {
             await work.WaitAsync(TimeSpan.FromMinutes(groups ? 15 : 2), ct);
+            if (groups && full._parts.Count > 0) full.Note = "группы рассылки учтены только для полных адресов второго списка, для частей имён и адресов — нет";
             return full;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             var why = ex is TimeoutException ? "контроллер домена не ответил вовремя" : MailDirectory.Why(ex);
             if (groups) throw new InvalidOperationException("Состав групп рассылки не прочитан, поиск не начат: " + why);
-            pair.Note = "другие адреса тех же людей не учтены, сверялись только указанные: Active Directory — " + why;
+            pair.Note = $"Active Directory — {why}: " + OnlyGiven;
             return pair;
         }
     }
@@ -162,13 +225,13 @@ public sealed class MailPair
         foreach (var chunk in _people.ToList().Chunk(Batch))
         {
             progress?.Invoke("Адреса людей из AD…");
-            var filter = "(|" + string.Concat(chunk.Select(p => MailDirectory.Escape(p.Box.Address)).Select(a => $"(mail={a})(proxyAddresses=smtp:{a})")) + ")";
+            var filter = "(|" + string.Concat(chunk.Select(p => MailDirectory.Escape(p.Box.Address)).Select(a => a.StartsWith('/') ? $"(legacyExchangeDN={a})(proxyAddresses=x500:{a})" : $"(mail={a})(proxyAddresses=smtp:{a})")) + ")";
             foreach (var e in MailDirectory.Read(ldap, root, filter, SearchScope.Subtree, attrs, ct))
             {
                 var names = Names(e);
                 if (names.Select(n => _byName.GetValueOrDefault(n)).FirstOrDefault(p => p is not null) is not { } person) continue;
                 Alias(person, names);
-                members.Add((person, e.DistinguishedName));
+                if (person.Second) members.Add((person, e.DistinguishedName));
             }
         }
         if (!groups) return;

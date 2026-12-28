@@ -63,15 +63,15 @@
                        VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailScopeValue" AutomationProperties.Name="Ящики, группа, OU или база"/>
             </StackPanel>
             <CheckBox Content="Переписка с другим списком" IsChecked="{Binding PairMode}" Margin="0,10,0,0" AutomationProperties.AutomationId="MailPair"
-                      ToolTip="Найти письма, которые люди из двух списков отправляли друг другу. Человек может быть в обоих списках"/>
+                      ToolTip="Найти письма между ящиками из «Где искать» и людьми из второго списка. Своего ящика на сервере у них может не быть"/>
             <StackPanel Visibility="{Binding PairMode, Converter={StaticResource BoolVis}}">
-              <TextBlock Text="Второй список: адреса по одному в строке или через «;»" Style="{StaticResource Lbl}" TextWrapping="Wrap"/>
+              <TextBlock Text="Второй список: адреса, имена или их части (ivanov@company.ru, Иванов, @company.ru), по одному в строке или через «;»" Style="{StaticResource Lbl}" TextWrapping="Wrap"/>
               <TextBox Text="{Binding WithList, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="110"
                        VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailWith" AutomationProperties.Name="Второй список"/>
-              <TextBlock Text="Первый список — «Где искать». Ищем письма в обе стороны: «Кому», «Копия», «Скрытая копия». Письма самому себе не показываем." FontSize="11.5"
+              <TextBlock Text="Ищем только в ящиках из «Где искать». Второй список — кто указан в письме отправителем или получателем («Кому», «Копия», «Скрытая копия»), в обе стороны. Полный адрес сверяется целиком, остальное — как часть имени или адреса. Запятая внутри имени — часть имени («Petrov, Petr»): несколько имён делите через «;»." FontSize="11.5"
                          Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
               <CheckBox Content="И письма через группы рассылки" IsChecked="{Binding WithGroups}" Margin="0,8,0,0" AutomationProperties.AutomationId="MailWithGroups"/>
-              <TextBlock Text="Письмо на группу, где состоит человек из списка. Состав групп — сегодняшний, а не на дату письма. Нужен контроллер домена в «Подключение…»." FontSize="11.5"
+              <TextBlock Text="Письмо из ящика на группу, где состоит человек из второго списка. Только для полных адресов. Письма от него на группу, где состоит сам ящик, находятся и без этой галки. Состав групп — сегодняшний, а не на дату письма. Нужен контроллер домена в «Подключение…»." FontSize="11.5"
                          Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
             </StackPanel>
             <TextBlock Text="Искать везде" Style="{StaticResource Lbl}"/>

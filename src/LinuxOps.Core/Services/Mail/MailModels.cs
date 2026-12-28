@@ -14,7 +14,7 @@ public sealed record MailQuery
     /// <summary>Слово или фраза где угодно: тема, текст, отправитель, получатели, имя вложения — достаточно одного совпадения.</summary>
     public string Anywhere { get; init; } = "";
     public MailWords Words { get; init; }
-    /// <summary>Второй список: искать переписку между ним и ящиками из «Где искать». Пусто — обычный поиск. Адреса — как в MailDirectory.Parse.</summary>
+    /// <summary>Второй список: искать переписку между ним и ящиками из «Где искать». Пусто — обычный поиск. Адреса, имена и их части — как из MailPair.Parse, через «;».</summary>
     public string With { get; init; } = "";
     /// <summary>Считать адресатами и тех, кому письмо пришло через группу рассылки (по сегодняшнему составу).</summary>
     public bool WithGroups { get; init; }
@@ -91,7 +91,7 @@ public sealed record MailQuery
         Add("везде" + how, Anywhere);
         if (With.Trim().Length > 0)
         {
-            var list = With.Split(['\r', '\n', ';', ',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            var list = Split(With);
             p.Add($"переписка в обе стороны со списком ({list.Length}): {string.Join(", ", list.Take(20))}{(list.Length > 20 ? $" и ещё {list.Length - 20}" : "")}{(WithGroups ? ", включая группы рассылки" : "")}");
         }
         Add("отправитель", Sender);

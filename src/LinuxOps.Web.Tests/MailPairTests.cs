@@ -8,7 +8,9 @@ public class MailPairTests
 {
     private static MailBox[] Boxes(params string[] a) => a.Select(x => new MailBox(x, "")).ToArray();
     // b — в обоих списках
-    private static MailPair Pair() => new(Boxes("a@x.ru", "b@x.ru"), Boxes("B@x.ru", "c@ext.ru"));
+    private static MailPair Pair() => new(Boxes("a@x.ru", "b@x.ru"), ["B@x.ru", "c@ext.ru"]);
+    /// <summary>Письмо лежит у отправителя, поэтому «получено ящиком» не срабатывает: проверяем только адреса.</summary>
+    private static string Match(MailPair p, string from, params string[] to) => p.Match(from, Boxes(from), Boxes(to));
 
     [Theory]
     [InlineData("a@x.ru", "c@ext.ru", MailPair.There)]
@@ -20,20 +22,65 @@ public class MailPairTests
     [InlineData("a@x.ru", "xc@ext.ru", "")]
     [InlineData("za@x.ru", "c@ext.ru", "")]
     [InlineData("a@x.ru", "", "")]
-    public void Direction(string from, string to, string expected) => Assert.Equal(expected, Pair().Match([from], to.Split(';')));
+    public void Direction(string from, string to, string expected) => Assert.Equal(expected, Match(Pair(), from, to.Split(';')));
 
     [Fact]
-    public void SameSide_IsNotCorrespondence() => Assert.Equal("", new MailPair(Boxes("a@x", "a2@x"), Boxes("c@x")).Match(["a@x"], ["a2@x"]));
+    public void SameSide_IsNotCorrespondence() => Assert.Equal("", Match(new MailPair(Boxes("a@x.ru", "a2@x.ru"), ["c@x.ru"]), "a@x.ru", "a2@x.ru"));
 
     [Fact]
     public void OtherAddresses_BelongToSamePerson()
     {
-        var p = new MailPair(Boxes("a@x.ru", "a.old@x.ru"), Boxes("c@x.ru"));
+        var p = new MailPair(Boxes("a@x.ru", "a.old@x.ru"), ["c@x.ru"]);
         p.Alias(p.People[0], ["a.old@x.ru", "/o=x/cn=a"]);
-        Assert.Equal(["a@x.ru", "c@x.ru"], p.Boxes.Select(b => b.Address));
-        Assert.Equal(MailPair.There, p.Match(["/O=X/CN=A"], ["c@x.ru"]));
-        Assert.Equal("", p.Match(["a@x.ru"], ["a.old@x.ru"]));
+        Assert.Equal(["a@x.ru"], p.Boxes.Select(b => b.Address));
+        Assert.Equal(MailPair.There, Match(p, "/O=X/CN=A", "c@x.ru"));
+        Assert.Equal("", Match(p, "a@x.ru", "a.old@x.ru"));
     }
+
+    [Fact]
+    public void Parts_MatchNameOrAddress_NotInternalPath()
+    {
+        var p = new MailPair(Boxes("a@x.ru", "b@x.ru"), ["recip", "Иванов", "@x.ru"]);
+        MailBox a = new("a@x.ru", "Анна"), b = new("b@x.ru", "Борис"), c = new("c@ext.ru", "ИВАНОВ И."), z = new("z@ext.ru", "Зед");
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [a], [z, c]));
+        Assert.Equal(MailPair.Back, p.Match("a@x.ru", [c], [z]));
+        Assert.Equal("", p.Match("a@x.ru", [z], [a, c]));
+        Assert.Equal("", p.Match("a@x.ru", [new("/o=X/cn=Recipients/cn=z", "Зед")], [a]));
+        // «@x.ru» подходит и самому ящику: своё письмо постороннему или себе — не переписка
+        Assert.Equal("", p.Match("a@x.ru", [a], [z]));
+        Assert.Equal("", p.Match("a@x.ru", [a], [a]));
+        Assert.Equal(MailPair.Both, p.Match("a@x.ru", [a], [b]));
+        // отправлено помощником от имени ящика — это не входящее от помощника
+        Assert.Equal("", p.Match("a@x.ru", [a, new("help@x.ru", "Помощник")], [z]));
+        // «Отправленные»: отправитель — ящик, что бы ни стояло в «От»
+        MailBox boss = new("boss@x.ru", "Шеф"), inner = new("/o=X/cn=Recipients/cn=a", "Анна");
+        Assert.Equal("", p.Match("a@x.ru", [boss], [z], true));
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [inner], [c], true));
+        Assert.Equal("", p.Match("a@x.ru", [inner], [a], true));
+    }
+
+    [Theory]
+    [InlineData("a@x.ru; b@x.ru\r\nc@x.ru", "a@x.ru|b@x.ru|c@x.ru")]
+    [InlineData("a@x.ru, b@x.ru c@x.ru", "a@x.ru|b@x.ru|c@x.ru")]
+    [InlineData("Иванов Иван; Petrov, Petr\n*@corp.com", "Иванов Иван|Petrov, Petr|@corp.com")]
+    [InlineData("Иванов Иван <i@x.ru>; \"Petrov, Petr\" <p@x.ru>, <s@x.ru>", "i@x.ru|p@x.ru|s@x.ru")]
+    [InlineData("a@x.ru, Петров", "a@x.ru|Петров")]
+    [InlineData("a@x.ru, Иванов <i@x.ru>, Петров", "a@x.ru|i@x.ru|Петров")]
+    [InlineData("A@x.ru;a@x.ru", "A@x.ru")]
+    public void Parse_SecondList(string text, string expected)
+    {
+        var list = MailPair.Parse(text);
+        Assert.Equal(expected.Split('|'), list);
+        Assert.Equal(list, MailPair.Parse(string.Join("; ", list))); // сохранённый запрос читается так же
+    }
+
+    [Theory]
+    [InlineData(" ; ")]
+    [InlineData("a")]
+    [InlineData("@.")]
+    [InlineData("iv*ov")]
+    [InlineData("a@x.ru Петров")]
+    public void Parse_RefusesUseless(string text) => Assert.Throws<InvalidOperationException>(() => MailPair.Parse(text));
 
     [Fact]
     public void Groups_CountOnlyOtherMembers_AndNamedInDirection()
@@ -41,9 +88,9 @@ public class MailPairTests
         var p = Pair();
         p.Group(["all@x.ru"], p.People.Single(x => x.Names.Contains("c@ext.ru")));
         p.Group(["self@x.ru"], p.People.Single(x => x.Names.Contains("a@x.ru")));
-        Assert.Equal("1 → 2, через all@x.ru", p.Match(["a@x.ru"], ["all@x.ru"]));
-        Assert.Equal(MailPair.There, p.Match(["a@x.ru"], ["all@x.ru", "c@ext.ru"]));
-        Assert.Equal("", p.Match(["a@x.ru"], ["self@x.ru"]));
+        Assert.Equal("1 → 2, через all@x.ru", Match(p, "a@x.ru", "all@x.ru"));
+        Assert.Equal(MailPair.There, Match(p, "a@x.ru", "all@x.ru", "c@ext.ru"));
+        Assert.Equal("", Match(p, "a@x.ru", "self@x.ru"));
     }
 
     [Fact]
@@ -74,9 +121,9 @@ public class MailPairTests
     {
         var all = Enumerable.Range(1, 300).Select(i => $"u{i}@x.ru").ToArray();
         var q = new MailQuery { Subject = "a;b", From = new(2026, 1, 1), Sender = pairMode ? "" : string.Join(';', all) };
-        var parts = MailSearch.SenderParts(q, pairMode ? new MailPair(Boxes(all), Boxes("c@x.ru")) : null);
+        var parts = MailSearch.SenderParts(q, pairMode ? new MailPair(Boxes(all), ["c@x.ru", "иванов"]) : null);
         Assert.True(parts.Count > 1);
-        Assert.Equal(pairMode ? [.. all, "c@x.ru"] : all, parts.SelectMany(p => p));
+        Assert.Equal(pairMode ? [.. all, "c@x.ru", "иванов"] : all, parts.SelectMany(p => p));
         foreach (var p in parts)
         {
             var r = pairMode ? MailSearch.Restriction(q, DateTime.UtcNow, DateTime.UtcNow, p) : MailSearch.Restriction(q with { Sender = string.Join(';', p) }, DateTime.UtcNow, DateTime.UtcNow);
@@ -88,9 +135,9 @@ public class MailPairTests
     [Fact]
     public void Query_AndReport_ShowPairMode()
     {
-        var q = new MailQuery { With = "c@ext.ru; d@ext.ru", WithGroups = true };
+        var q = new MailQuery { With = "c@ext.ru; Иванов Иван", WithGroups = true };
         Assert.Null(q.Problem());
-        Assert.Contains("со списком (2): c@ext.ru, d@ext.ru, включая группы рассылки", q.Describe());
+        Assert.Contains("со списком (2): c@ext.ru, Иванов Иван, включая группы рассылки", q.Describe());
         var r = new MailReport { Requested = 2, Query = q };
         r.Hits.Add(new MailHit { Mailbox = "a@x", To = "Цэ <c@ext.ru>", Direction = MailPair.There, Copies = [new MailHit { Mailbox = "b@x" }] });
         Assert.Contains("с копиями в других ящиках: 2", r.Summary);

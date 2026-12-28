@@ -170,12 +170,13 @@ public class MailWebTests
     [Fact]
     public async Task Pair_WhenDirectoryFails_GroupsStopSearch_AddressesDoNot()
     {
-        MailBox[] one = [new("a@x.ru", "")], two = [new("b@x.ru", "")];
+        MailBox[] one = [new("a@x.ru", "")];
+        string[] two = ["b@x.ru"];
         System.DirectoryServices.Protocols.LdapConnection Down() => throw new InvalidOperationException("AD не настроен");
         Assert.Contains("поиск не начат", (await Assert.ThrowsAsync<InvalidOperationException>(() => MailPair.Resolve(Down, one, two, true, null, default))).Message);
         var pair = await MailPair.Resolve(Down, one, two, false, null, default);
         Assert.Contains("AD не настроен", pair.Note);
-        Assert.Equal(2, pair.Boxes.Count);
+        Assert.Equal("a@x.ru", Assert.Single(pair.Boxes).Address);
     }
 
     [Fact]
