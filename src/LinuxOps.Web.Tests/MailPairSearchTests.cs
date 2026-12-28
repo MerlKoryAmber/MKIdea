@@ -7,7 +7,7 @@ using Xunit;
 
 namespace LinuxOps.Web.Tests;
 
-/// <summary>Переписка ящиков с адресами (0.3.76): весь поиск против имитации EWS. Имитация сама проверяет условие по отправителю, как это делает Exchange.</summary>
+/// <summary>Переписка ящиков с адресами (0.3.76): весь поиск против имитации EWS. Есть письма как после переноса из Lotus Notes: вместо адресов — имена.</summary>
 public class MailPairSearchTests
 {
     private static readonly XNamespace T = EwsClient.T, M = EwsClient.M, S = "http://schemas.xmlsoap.org/soap/envelope/";
@@ -28,6 +28,8 @@ public class MailPairSearchTests
         new("sent-inner", "anna@x.ru", AnnaInner, [Petrov], [], true),   // Exchange не отдал SMTP отправителя
         new("sent-sales", "anna@x.ru", Sales, [Petrov], [], true),       // от имени отдела, Анны в письме нет
         new("sent-other", "anna@x.ru", Sales, [Other], [], true),
+        new("old-in", "anna@x.ru", new("CN=Ivan Ivanov/OU=HQ/O=Company", "Ivan Ivanov/HQ/Company"), [new("Anna Belova/HQ/Company@Company", "Anna Belova/HQ/Company")], []),
+        new("old-out", "anna@x.ru", new("CN=Anna Belova/OU=HQ/O=Company", "Anna Belova/HQ/Company"), [new("Ivan Ivanov/HQ/Company@Company", "Ivan Ivanov/HQ/Company")], []),
         new("b-in", "boris@x.ru", Petrov, [Boris], [])
     ];
 
@@ -62,23 +64,21 @@ public class MailPairSearchTests
         {
             case "FindFolder":
                 return Reply("FindFolder", Ok("FindFolder", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Folders",
-                    new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT")), new XElement(T + "DisplayName", "Отправленные"), new XElement(T + "TotalCount", 3))))));
+                    new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT")), new XElement(T + "FolderClass", "IPF.Notes.Migrated"), new XElement(T + "DisplayName", "Отправленные"), new XElement(T + "TotalCount", 3))))));
             case "GetFolder":
                 Assert.Equal("sentitems", op.Descendants(T + "DistinguishedFolderId").Single().Attribute("Id")!.Value);
                 return Reply("GetFolder", Ok("GetFolder", new XElement(M + "Folders", new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT"))))));
             case "FindItem":
                 var checks = op.Descendants(T + "Contains").ToList();
-                var folder = op.Element(M + "ParentFolderIds")!.Elements().Single();
-                var sent = (string?)folder.Attribute("Id") == "SENT";
-                if (!sent && checks.Count > 24)
-                    return Reply("FindItem", new XElement(M + "FindItemResponseMessage", new XAttribute("ResponseClass", "Error"), new XElement(M + "ResponseCode", "ErrorRestrictionTooLong")));
-                Assert.Equal(sent, checks.Count == 0);
-                bool Sender(MailBox f) => sent || checks.Any(c => c.Descendants(T + "Constant").Single().Attribute("Value")!.Value is var v && ((string)c.Attribute("ContainmentMode")! == "FullString"
+                var ids = op.Element(M + "ParentFolderIds")!.Elements().Select(f => (string?)f.Attribute("Id")).ToList();
+                // отбор по отправителю на сервере терял бы письма без адреса
+                Assert.Empty(checks);
+                bool Sender(MailBox f) => checks.Count == 0 || checks.Any(c => c.Descendants(T + "Constant").Single().Attribute("Value")!.Value is var v && ((string)c.Attribute("ContainmentMode")! == "FullString"
                     ? f.Address.Equals(v, StringComparison.OrdinalIgnoreCase)
                     : f.Address.Contains(v, StringComparison.OrdinalIgnoreCase) || f.Name.Contains(v, StringComparison.OrdinalIgnoreCase)));
-                return Reply("FindItem", Ok("FindItem", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Items",
+                return Reply("FindItem", ids.Select(id => id == "SENT").Select(sent => (object)Ok("FindItem", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Items",
                     Mail.Where(l => l.Mailbox == box && l.Sent == sent && Sender(l.From)).Select(l => new XElement(T + "Message", new XElement(T + "ItemId", new XAttribute("Id", l.Id)),
-                        new XElement(T + "Subject", l.Id), new XElement(T + "DateTimeReceived", "2026-12-01T10:00:00Z"), new XElement(T + "From", Person(l.From))))))));
+                        new XElement(T + "Subject", l.Id), new XElement(T + "DateTimeReceived", "2026-12-01T10:00:00Z"), new XElement(T + "From", Person(l.From)))))))).ToArray());
             case "GetItem":
                 return Reply("GetItem", op.Descendants(T + "ItemId").Select(e => Mail.Single(l => l.Id == (string)e.Attribute("Id")!)).Select(l => (object)Ok("GetItem", new XElement(M + "Items",
                     new XElement(T + "Message", new XElement(T + "From", Person(l.From)), new XElement(T + "ToRecipients", l.To.Select(Person)), new XElement(T + "CcRecipients", l.Cc.Select(Person)))))).ToArray());
@@ -89,11 +89,12 @@ public class MailPairSearchTests
     private static string Text(MailReport r) => string.Join(", ", r.Hits.Select(h => $"{h.Id} {h.Direction}").Order(StringComparer.Ordinal));
 
     [Theory]
-    [InlineData("ivanov@ext.ru", "in-hidden 2 → 1, in-name 2 → 1")]
+    [InlineData("ivanov@ext.ru;zzz", "in-hidden 2 → 1, in-name 2 → 1")]
     [InlineData("иванов", "in-hidden 2 → 1, in-name 2 → 1")]
     [InlineData("Иванов Иван", "in-hidden 2 → 1, in-name 2 → 1")]
     [InlineData("@corp", "out-cc 1 → 2, sent-inner 1 → 2, sent-sales 1 → 2")]
-    [InlineData("a1;a2;a3;a4;a5;a6;иванов", "in-hidden 2 → 1, in-name 2 → 1")] // не взял длинное условие — спрашиваем частями
+    [InlineData("Ivan Ivanov", "old-in 2 → 1, old-out ? → 2")] // без AD ящик в старой записи не узнать — пометка
+    [InlineData("ivanov/hq", "old-in 2 → 1, old-out ? → 2")]
     [InlineData("@x.ru", "")] // своё, в том числе от имени отдела, — не входящее
     [InlineData("Petrov, Petr", "out-cc 1 → 2, sent-inner 1 → 2, sent-sales 1 → 2")]
     [InlineData("*@corp.com\r\nиванов", "in-hidden 2 → 1, in-name 2 → 1, out-cc 1 → 2, sent-inner 1 → 2, sent-sales 1 → 2")]

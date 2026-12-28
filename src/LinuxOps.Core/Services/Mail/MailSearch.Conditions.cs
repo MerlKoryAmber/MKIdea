@@ -10,21 +10,18 @@ public static partial class MailSearch
 
     /// <summary>Сравнений в одном запросе. Предел Exchange SE — 238–252, у длинных адресов меньше; берём с запасом.</summary>
     private const int MaxChecks = 160;
-    private static readonly string[] AddressProps = ["0x5D02", "0x5D01", "0x0065", "0x0C1F"], InnerProps = ["0x0065", "0x0C1F"];
-    /// <summary>Где искать адрес целиком: SMTP — во всех полях отправителя, внутренний /o=… — только в «сырых».</summary>
-    private static string[] PropsOf(string address) => address.Contains('@') ? AddressProps : InnerProps;
 
     /// <summary>Отправители частями, чтобы каждый запрос уместился в предел. Одна пустая часть — отбора по отправителю нет.</summary>
-    internal static List<IReadOnlyList<string>> SenderParts(MailQuery q, MailPair? pair)
+    internal static List<IReadOnlyList<string>> SenderParts(MailQuery q)
     {
         // остальные условия и две границы дат при делении периода
         var room = MaxChecks - 2 - (Restriction(q with { Sender = "" })?.Descendants(T + "Constant").Count() ?? 0);
         var parts = new List<IReadOnlyList<string>>();
         var now = new List<string>();
         var used = 0;
-        foreach (var s in pair is null ? MailQuery.Split(q.Sender) : pair.Senders)
+        foreach (var s in MailQuery.Split(q.Sender))
         {
-            var cost = pair is null || !MailPair.IsWhole(s) ? SenderProps.Length : PropsOf(s).Length;
+            var cost = SenderProps.Length;
             if (now.Count > 0 && used + cost > room) { parts.Add(now); (now, used) = ([], 0); }
             now.Add(s);
             used += cost;
@@ -33,8 +30,8 @@ public static partial class MailSearch
         return parts;
     }
 
-    /// <summary>null — серверных условий нет (только получатель): сверяем все письма сами. senders — для переписки: адреса целиком и части имён или адресов.</summary>
-    internal static XElement? Restriction(MailQuery q, DateTime? partFrom = null, DateTime? partTo = null, IReadOnlyList<string>? senders = null)
+    /// <summary>null — серверных условий нет (только получатель или переписка со списком): сверяем все письма сами.</summary>
+    internal static XElement? Restriction(MailQuery q, DateTime? partFrom = null, DateTime? partTo = null)
     {
         var all = new List<XElement>();
         XElement Cmp(string op, string field, string value) => new(T + op, Field(field), new XElement(T + "FieldURIOrConstant", new XElement(T + "Constant", new XAttribute("Value", value))));
@@ -54,9 +51,6 @@ public static partial class MailSearch
         if (q.Terms(q.Anywhere) is { Length: > 0 } words)
             all.Add(Any(words.Select(set => Every(set.Select(s => Any(SenderProps.Concat(["0x0E04", "0x0E03"]).Select(p => Has(Prop(p), s)).Append(Has(Field("item:Subject"), s)).Append(Has(Field("item:Body"), s))))))));
         // отправитель: адрес и имя, «от имени» и фактический (0x5D02/0x5D01 — SMTP, 0x0042/0x0C1A — имена, 0x0065/0x0C1F — адрес внешних)
-        if (senders is { Count: > 0 })
-            all.Add(Any(senders.SelectMany(s => !MailPair.IsWhole(s) ? SenderProps.Select(p => Has(Prop(p), s)) : PropsOf(s).Select(p => new XElement(T + "Contains", new XAttribute("ContainmentMode", "FullString"), new XAttribute("ContainmentComparison", "IgnoreCase"),
-                Prop(p), new XElement(T + "Constant", new XAttribute("Value", s)))))));
         if (MailQuery.Split(q.Sender) is { Length: > 0 } names)
             all.Add(Any(names.SelectMany(s => SenderProps.Select(p => Has(Prop(p), s)))));
         if (MailQuery.Split(q.Subject) is { Length: > 0 } subjects) all.Add(Any(subjects.Select(s => Has(Field("item:Subject"), s))));

@@ -114,22 +114,53 @@ public class MailPairTests
         Assert.Equal("b@x.ru; a@x.ru; c@ext.ru", m.MailboxText);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void LongSenderList_IsSplit_NothingLost(bool pairMode)
+    [Fact]
+    public void LongSenderList_IsSplit_NothingLost()
     {
         var all = Enumerable.Range(1, 300).Select(i => $"u{i}@x.ru").ToArray();
-        var q = new MailQuery { Subject = "a;b", From = new(2026, 1, 1), Sender = pairMode ? "" : string.Join(';', all) };
-        var parts = MailSearch.SenderParts(q, pairMode ? new MailPair(Boxes(all), ["c@x.ru", "иванов"]) : null);
+        var q = new MailQuery { Subject = "a;b", From = new(2026, 1, 1), Sender = string.Join(';', all) };
+        var parts = MailSearch.SenderParts(q);
         Assert.True(parts.Count > 1);
-        Assert.Equal(pairMode ? [.. all, "c@x.ru", "иванов"] : all, parts.SelectMany(p => p));
+        Assert.Equal(all, parts.SelectMany(p => p));
         foreach (var p in parts)
-        {
-            var r = pairMode ? MailSearch.Restriction(q, DateTime.UtcNow, DateTime.UtcNow, p) : MailSearch.Restriction(q with { Sender = string.Join(';', p) }, DateTime.UtcNow, DateTime.UtcNow);
-            Assert.InRange(r!.Descendants(EwsClient.T + "Constant").Count(), 1, 160);
-        }
-        Assert.Single(MailSearch.SenderParts(new MailQuery { Subject = "a" }, null));
+            Assert.InRange(MailSearch.Restriction(q with { Sender = string.Join(';', p) }, DateTime.UtcNow, DateTime.UtcNow)!.Descendants(EwsClient.T + "Constant").Count(), 1, 160);
+        Assert.Single(MailSearch.SenderParts(new MailQuery { Subject = "a" }));
+    }
+
+    [Theory]
+    [InlineData("CN=Ivan Ivanov/OU=HQ/O=Company@Company", "ivan ivanov")]
+    [InlineData("Ivan  Ivanov/HQ/Company", "ivan ivanov")]
+    [InlineData("'Иванов Иван'", "иванов иван")]
+    [InlineData("/o=X/cn=Recipients/cn=ivanov", "")]
+    public void Title_DropsNotesHierarchy(string text, string expected) => Assert.Equal(expected, MailPair.Title(text));
+
+    [Fact]
+    public void NotesLetters_AreRecognised()
+    {
+        var p = new MailPair(Boxes("a@x.ru"), ["c@x.ru", "Petrov"]);
+        p.Titles(p.People[0], ["Anna Belova", "Белова Анна"]);
+        p.Titles(p.People[1], ["Ivan Ivanov"]);
+        MailBox anna = new("CN=Anna Belova/OU=HQ/O=Company", "Anna Belova/HQ/Company"), ivan = new("Ivan Ivanov/HQ/Company@Company", "Ivan Ivanov/HQ/Company"),
+            quoted = new("\"Ivanov\" <c@x.ru>@Internet", ""), petrov = new("CN=Petr Petrov/O=Company", ""), other = new("Zed Zed/HQ/Company", "Zed Zed");
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [anna], [ivan]));
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [anna], [quoted]));
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [anna], [petrov]));
+        Assert.Equal(MailPair.Back, p.Match("a@x.ru", [ivan], [anna]));
+        Assert.Equal(MailPair.Back, p.Match("a@x.ru", [petrov], []));
+        Assert.Equal("", p.Match("a@x.ru", [anna], [anna, other]));
+        // отправитель не распознан — показываем с пометкой; обычный посторонний адрес — нет
+        Assert.Equal(MailPair.Unsure, p.Match("a@x.ru", [other], [ivan]));
+        Assert.Equal(MailPair.Unsure, p.Match("a@x.ru", [], [ivan]));
+        Assert.Equal(MailPair.There, p.Match("a@x.ru", [], [ivan], true));
+        Assert.Equal("", p.Match("a@x.ru", [new("zed@x.ru", "Zed")], [ivan]));
+        var self = new MailPair(Boxes("a@x.ru"), ["Belova"]);
+        self.Titles(self.People[0], ["Anna Belova"]);
+        Assert.Equal("", self.Match("a@x.ru", [anna], [anna])); // письмо самому себе
+        // обычный адрес важнее имени: это тёзка
+        Assert.Equal("", p.Match("a@x.ru", [new("ivan2@x.ru", "Ivan Ivanov")], [anna]));
+        // двое с одним именем — по имени не узнаём никого
+        p.Titles(p.People[0], ["Ivan Ivanov"]);
+        Assert.Equal("", p.Match("a@x.ru", [ivan], [other]));
     }
 
     [Fact]

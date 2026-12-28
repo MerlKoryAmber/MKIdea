@@ -29,14 +29,13 @@ public static partial class MailSearch
         var hits = new ConcurrentBag<MailHit>();
         var results = new ConcurrentBag<MailBoxResult>();
         var rest = new ConcurrentBag<MailHit>(); // переписка: письма из тех же ящиков, где адресат не виден
-        var total = 0;
         var state = new MailProgress(boxes.Count);
         // ход — по часам, а не по событиям: долгий ответ Exchange не выглядит зависанием
         using var ticking = new CancellationTokenSource();
         var ticker = progress is null ? Task.CompletedTask : Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
-            try { while (await timer.WaitForNextTickAsync(ticking.Token)) progress(state.Text(q.Limit)); }
+            try { while (await timer.WaitForNextTickAsync(ticking.Token)) progress(state.Text()); }
             catch (OperationCanceledException) { }
         });
         EwsException? fatal = null;
@@ -53,16 +52,9 @@ public static partial class MailSearch
                     await Box(ews, box, q, notes, state, page =>
                     {
                         state.Found(page.Count);
-                        // предел общий на все ящики: лишнее не берём, остальные запросы останавливаем
-                        var take = Math.Min(page.Count, q.Limit - (Interlocked.Add(ref total, page.Count) - page.Count));
-                        if (take > 0)
-                        {
-                            var part = page.Take(take).ToList();
-                            mine.AddRange(part);
-                            found?.Invoke(part);
-                        }
-                        if (take < page.Count) { report.Truncated = true; stop.Cancel(); }
-                    }, token, pair, rest.Add);
+                        mine.AddRange(page);
+                        found?.Invoke(page);
+                    }, token, pair, h => { if (boxes.Count > 1) rest.Add(h); }); // ящик один — копий в других быть не может
                 }
                 catch (OperationCanceledException) when (stop.IsCancellationRequested) { notes.Add("поиск остановлен — ящик проверен не полностью"); }
                 catch (EwsException ex) when (ex.Code is "Unauthorized" or "Redirect" || ex.Code.StartsWith("Http", StringComparison.Ordinal))
@@ -102,6 +94,7 @@ public static partial class MailSearch
             var by = merged.SelectMany(h => h.Copies.Prepend(h)).ToLookup(h => h.Mailbox, StringComparer.OrdinalIgnoreCase);
             checkedBoxes = results.Select(r => r with { Found = by[r.Box.Address].Count(), Bytes = by[r.Box.Address].Sum(h => h.Size) });
             if (pair.Note.Length > 0) report.Notes.Add(pair.Note);
+            report.Notes.AddRange(pair.Leftovers());
         }
         report.Boxes.AddRange(checkedBoxes.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
         report.Hits.AddRange(all.OrderByDescending(h => h.Received));
@@ -136,7 +129,8 @@ public static partial class MailSearch
             var want = MailQuery.Split(q.Folder);
             folders = folders.Where(f => want.Any(w => f.Path.Contains(w, StringComparison.CurrentCultureIgnoreCase))).ToList();
         }
-        // переписка: в «Отправленных» отправитель — сам ящик, а его адрес Exchange там отдаёт не всегда — не отбираем по нему, иначе письма потеряются
+        // переписка: отправителя на сервере не отбираем — у старых писем (перенос из Lotus) и у отправленных адреса в полях Exchange может не быть, и письма молча терялись бы.
+        // Читаем все письма, подходящие под остальные условия, и сверяем сами. В «Отправленных» отправитель — сам ящик, что бы ни было записано
         var sentFolders = pair is null ? [] : await Sent();
         // «Искать везде»: имён вложений Exchange по условию не находит — вторым проходом смотрим письма с вложениями; найденное дважды берём один раз
         var anywhere = q.Terms(q.Anywhere);
@@ -199,14 +193,13 @@ public static partial class MailSearch
         async Task Pass(MailQuery pass, string[][] names)
         {
             // длинный список отправителей Exchange в один запрос не берёт — спрашиваем частями
-            var parts = SenderParts(pass, pair);
+            var parts = SenderParts(pass);
             for (var n = 0; n < parts.Count; n++)
-                foreach (var chunk in folders.Where(f => !sentFolders.Contains(f)).Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null, parts[n], parts.Count > 1 ? $"отправители, часть {n + 1} из {parts.Count}: " : "");
-            foreach (var chunk in sentFolders.Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null, [], "отправленные: ");
+                foreach (var chunk in folders.Chunk(FoldersPerCall)) await Scan(chunk.ToList(), null, null, parts[n], parts.Count > 1 ? $"отправители, часть {n + 1} из {parts.Count}: " : "");
 
             async Task Scan(List<Folder> left, DateTime? from, DateTime? to, IReadOnlyList<string> senders, string part)
             {
-                var restriction = pair is null ? Restriction(pass with { Sender = string.Join(';', senders) }, from, to) : Restriction(pass with { Sender = "" }, from, to, senders);
+                var restriction = Restriction(pass with { Sender = string.Join(';', senders) }, from, to);
                 var size = pass.HasWords ? IndexLimit : PageSize;
                 var dense = new List<(Folder Folder, DateTime Mid)>();
                 var tooLong = new List<Folder>();
@@ -301,6 +294,9 @@ public static partial class MailSearch
     private static XElement Shape => new(M + "ItemShape", new XElement(T + "BaseShape", "IdOnly"),
         new XElement(T + "AdditionalProperties", new[] { "item:Subject", "item:DateTimeReceived", "item:DateTimeSent", "item:Size", "item:HasAttachments", "item:DisplayTo", "message:From", "message:InternetMessageId" }.Select(Field), Prop("0x5D02")));
 
+    /// <summary>Заведомо не почта. Остальное проверяем: у папок, перенесённых из других программ, тип бывает любым.</summary>
+    private static readonly string[] NotMail = ["IPF.Appointment", "IPF.Contact", "IPF.Task", "IPF.StickyNote", "IPF.Journal", "IPF.Configuration", "IPF.Files", "IPF.ShortcutFolder"];
+
     /// <summary>Папки с письмами вместе с корнем. Календарь, контакты, задачи и пустые папки пропускаются.</summary>
     private static async Task<List<Folder>> Folders(EwsClient ews, string mailbox, string root, string store, CancellationToken ct)
     {
@@ -317,7 +313,7 @@ public static partial class MailSearch
             foreach (var f in page)
             {
                 var cls = (string?)f.Element(T + "FolderClass") ?? "";
-                if (cls.Length > 0 && !cls.StartsWith("IPF.Note", StringComparison.OrdinalIgnoreCase) || (string?)f.Element(T + "TotalCount") == "0") continue;
+                if (NotMail.Any(c => cls.StartsWith(c, StringComparison.OrdinalIgnoreCase)) || (string?)f.Element(T + "TotalCount") == "0") continue;
                 var path = PathOf(f);
                 list.Add(new Folder(new XElement(f.Element(T + "FolderId")!), path.Length > 0 ? path : (string?)f.Element(T + "DisplayName") ?? "", store));
             }
@@ -382,8 +378,12 @@ public static partial class MailSearch
                 var direction = "";
                 if (pair is not null)
                 {
-                    direction = pair.Match(mailbox, Mailboxes(item, "From").Append(new MailBox(chunk[i].SenderAddress, chunk[i].SenderName)).Concat(Mailboxes(item, "Sender")),
-                        Mailboxes(item, "ToRecipients").Concat(Mailboxes(item, "CcRecipients")).Concat(Mailboxes(item, "BccRecipients")).ToList(), sent);
+                    var from = Mailboxes(item, "From").Append(new MailBox(chunk[i].SenderAddress, chunk[i].SenderName)).Concat(Mailboxes(item, "Sender")).ToList();
+                    // пустая запись ничего не говорит об отправителе
+                    from.RemoveAll(m => m.Address.Length + m.Name.Length == 0);
+                    var to = Mailboxes(item, "ToRecipients").Concat(Mailboxes(item, "CcRecipients")).Concat(Mailboxes(item, "BccRecipients")).ToList();
+                    direction = pair.Match(mailbox, from, to, sent);
+                    if (direction.Length == 0 && alsoNames.Length == 0) pair.Skipped(from, to);
                     if (direction.Length == 0) { aside(chunk[i] with { To = string.Join("; ", people) }); continue; }
                 }
                 // у отправленных писем поиск отдаёт отправителя без SMTP-адреса — берём из самого письма

@@ -25,11 +25,11 @@ internal sealed class MailProgress(int boxes)
     public void Found(int count) => Interlocked.Add(ref _found, count);
     public void Finish(string box) { if (_now.TryRemove(box, out _)) Interlocked.Increment(ref _done); }
 
-    public string Text(int limit) => Text(limit, _clock.Elapsed);
+    public string Text() => Text(_clock.Elapsed);
 
-    internal string Text(int limit, TimeSpan time)
+    internal string Text(TimeSpan time)
     {
-        var lines = new List<string> { $"Готово ящиков: {_done} из {boxes} · просмотрено писем: {N(Interlocked.Read(ref _read))} · найдено: {N(Math.Min(Interlocked.Read(ref _found), limit))} · {(int)time.TotalMinutes}:{time.Seconds:00}" };
+        var lines = new List<string> { $"Готово ящиков: {_done} из {boxes} · просмотрено писем: {N(Interlocked.Read(ref _read))} · найдено: {N(Interlocked.Read(ref _found))} · {(int)time.TotalMinutes}:{time.Seconds:00}" };
         foreach (var (box, row) in _now.OrderBy(x => x.Value.Order))
         {
             var read = Interlocked.Read(ref row.Read);

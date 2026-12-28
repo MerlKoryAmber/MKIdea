@@ -426,7 +426,7 @@ public partial class MailViewModel : ObservableObject
             Selected = Hits.FirstOrDefault(r => r.Hit.Id == open) ?? Hits.FirstOrDefault();
             Summary = report.Summary;
             Problems = report.ProblemsText;
-            Log("Mail: поиск", report.Boxes.All(b => b.Complete) && !report.Truncated ? "OK" : "WARN", report.Summary, $"Где: {where}\nУсловия: {q.Describe()}\nУчётка: {server.Account}\n{report.ProblemsText}");
+            Log("Mail: поиск", report.Boxes.All(b => b.Complete) ? "OK" : "WARN", report.Summary, $"Где: {where}\nУсловия: {q.Describe()}\nУчётка: {server.Account}\n{report.ProblemsText}");
         }
         catch (OperationCanceledException) { Summary = "Поиск остановлен до начала."; }
         catch (Exception ex)

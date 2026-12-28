@@ -68,7 +68,7 @@
               <TextBlock Text="Второй список: адреса, имена или их части (ivanov@company.ru, Иванов, @company.ru), по одному в строке или через «;»" Style="{StaticResource Lbl}" TextWrapping="Wrap"/>
               <TextBox Text="{Binding WithList, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="46" MaxHeight="110"
                        VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="MailWith" AutomationProperties.Name="Второй список"/>
-              <TextBlock Text="Ищем только в ящиках из «Где искать». Второй список — кто указан в письме отправителем или получателем («Кому», «Копия», «Скрытая копия»), в обе стороны. Полный адрес сверяется целиком, остальное — как часть имени или адреса. Запятая внутри имени — часть имени («Petrov, Petr»): несколько имён делите через «;»." FontSize="11.5"
+              <TextBlock Text="Ищем только в ящиках из «Где искать». Второй список — кто указан в письме отправителем или получателем («Кому», «Копия», «Скрытая копия»), в обе стороны. Полный адрес сверяется целиком, остальное — как часть имени или адреса. Запятая внутри имени — часть имени («Petrov, Petr»): несколько имён делите через «;». Старые письма (например, из Lotus) бывают записаны без адреса, только с именем: добавьте и часть имени, как оно видно в письме. Читаются все письма за период, поэтому поиск дольше обычного." FontSize="11.5"
                          Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
               <CheckBox Content="И письма через группы рассылки" IsChecked="{Binding WithGroups}" Margin="0,8,0,0" AutomationProperties.AutomationId="MailWithGroups"/>
               <TextBlock Text="Письмо из ящика на группу, где состоит человек из второго списка. Только для полных адресов. Письма от него на группу, где состоит сам ящик, находятся и без этой галки. Состав групп — сегодняшний, а не на дату письма. Нужен контроллер домена в «Подключение…»." FontSize="11.5"
@@ -195,7 +195,7 @@
                 <GridViewColumn Header="Получено" Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"/>
                 <GridViewColumn x:Name="DirectionColumn" Header="Направление" Width="0">
                   <GridViewColumn.CellTemplate>
-                    <DataTemplate><TextBlock Text="{Binding Hit.Direction}" ToolTip="1 — «Где искать», 2 — второй список" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.Direction}" ToolTip="1 — «Где искать», 2 — второй список, ? — старое письмо, отправитель записан без почтового адреса и не распознан" TextTrimming="CharacterEllipsis"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
                 <GridViewColumn Header="Ящик" Width="130">

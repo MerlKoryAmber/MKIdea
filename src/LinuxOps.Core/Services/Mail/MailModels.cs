@@ -33,9 +33,6 @@ public sealed record MailQuery
     public bool Archive { get; init; }
     public bool Recoverable { get; init; }
 
-    /// <summary>Больше — поиск останавливается, отчёт помечается неполным.</summary>
-    public int Limit { get; init; } = 10_000;
-
     /// <summary>Наборы слов: письмо подходит, если в нём есть все слова хотя бы одного набора. «;» — всегда «или».</summary>
     internal string[][] Terms(string s) => Words == MailWords.Phrase ? Split(s).Select(p => new[] { p }).ToArray()
         : Split(s).Select(p => p.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).SelectMany(w => Words == MailWords.All ? [w] : w.Select(x => new[] { x })).ToArray();
@@ -143,7 +140,7 @@ public sealed record MailHit
     /// <summary>Какое слово нашлось и где: «Moose — в файле; Jely Fish — тема, текст».</summary>
     public string Found { get; init; } = "";
 
-    /// <summary>Переписка между списками: «1 → 2», «2 → 1», «1 ↔ 2», при группе — «1 → 2, через sales@…».</summary>
+    /// <summary>Переписка между списками: «1 → 2», «2 → 1», «1 ↔ 2», «? → 2» — отправитель старого письма не распознан; при группе — «1 → 2, через sales@…».</summary>
     public string Direction { get; init; } = "";
     /// <summary>Это же письмо в других ящиках (только в переписке между списками).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<MailHit> Copies { get; set; } = [];
@@ -180,7 +177,6 @@ public sealed class MailReport
     public int Requested { get; set; }
     /// <summary>Оговорки ко всему поиску, а не к одному ящику.</summary>
     public List<string> Notes { get; init; } = [];
-    public bool Truncated { get; set; }
     public bool Cancelled { get; set; }
 
     public string Summary
@@ -193,7 +189,7 @@ public sealed class MailReport
             var copies = Hits.Sum(h => h.Copies.Count);
             return $"Найдено писем: {Hits.Count}{(copies > 0 ? $" (с копиями в других ящиках: {Hits.Count + copies})" : "")}, ящиков с ними: {with} из {Requested}"
                 + (failed > 0 ? $" · не проверены: {failed}" : "") + (partial > 0 ? $" · проверены частично: {partial}" : "")
-                + (Truncated ? $" · остановлено на пределе {Query.Limit}, результат неполный" : "") + (Cancelled ? " · остановлено, результат неполный" : "");
+                + (Cancelled ? " · остановлено, результат неполный" : "");
         }
     }
 
