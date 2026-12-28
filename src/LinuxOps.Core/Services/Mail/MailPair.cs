@@ -129,8 +129,9 @@ public sealed class MailPair
     /// Направление или пусто. mailbox — ящик, где лежит письмо: пришло от человека из второго списка — это «2 → 1», даже если ящика нет среди получателей
     /// (скрытая копия, рассылка). sent — письмо из «Отправленных»: отправил ящик, даже если в «От» другой адрес (от имени отдела, внутренний /o=…).
     /// Группа рассылки — только если лично никто не указан.
+    /// deleted — письмо среди удалённых: было ли оно в «Отправленных», уже не узнать.
     /// </summary>
-    internal string Match(string mailbox, IEnumerable<MailBox> from, IReadOnlyCollection<MailBox> to, bool sent = false)
+    internal string Match(string mailbox, IEnumerable<MailBox> from, IReadOnlyCollection<MailBox> to, bool sent = false, bool deleted = false)
     {
         var senders = from.ToList();
         if (sent && senders.Count == 0) senders.Add(new MailBox(mailbox, "")); // у старых отправленных «От» бывает пустым
@@ -147,8 +148,12 @@ public sealed class MailPair
             var via = to.Select(t => t.Address).Where(t => _groups.TryGetValue(t, out var g) && g.Any(m => !ReferenceEquals(m, p))).ToList();
             if (via.Count > 0) return $"{There}, через {string.Join(", ", via)}";
         }
-        // старые письма: кто отправил, по записи не понять (не почтовый адрес), но письмо человеку из второго списка — показываем с пометкой, а не прячем
-        return !sent && senders.All(s => !IsSmtp(s.Address) && Known(s) is null) && to.Any(r => InSecond(r) && Known(r) is not { First: true }) ? Unsure : "";
+        // ящик отправил письмо от имени человека из второго списка (переслал его приглашение): получатели посторонние, но «От» — он
+        if (senders.Count > 0 && Known(mailbox) is { First: true } box && !ReferenceEquals(Known(senders[0]), box) && IsAuthor(senders[0], mailbox)) return Back;
+        // кто отправил, не понять, но письмо человеку из второго списка — показываем с пометкой, а не прячем: старые письма без почтового адреса
+        // и удалённые, где ящика нет среди получателей (могло лежать в «Отправленных» от имени отдела)
+        var unclear = senders.All(s => !IsSmtp(s.Address) && Known(s) is null) || deleted && !to.Any(r => Known(r) is { } p && ReferenceEquals(p, Known(mailbox)));
+        return !sent && unclear && to.Any(r => InSecond(r) && Known(r) is not { First: true }) ? Unsure : "";
     }
 
     private Person? Known(string name) => _byName.GetValueOrDefault(name);
@@ -192,6 +197,10 @@ public sealed class MailPair
     /// <summary>Куски сверяем с именем и адресом, в том числе записанным по-лотусовски; во внутреннем /o=… — служебные слова, общие для всех.</summary>
     private bool InSecond(MailBox m) => Known(m) is { Second: true }
         || _parts.Any(f => m.Name.Contains(f, StringComparison.OrdinalIgnoreCase) || !m.Address.StartsWith("/o=", StringComparison.OrdinalIgnoreCase) && m.Address.Contains(f, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Автор — из второго списка. Кусок, который подходит и самому ящику («@x.ru» — свой домен), не считается: иначе это вся почта от имени отделов.</summary>
+    private bool IsAuthor(MailBox m, string mailbox) => Known(m) is { Second: true }
+        || InSecond(m) && !_parts.Any(f => mailbox.Contains(f, StringComparison.OrdinalIgnoreCase));
 
     // ---------- что осталось за кадром — в итог поиска ----------
 

@@ -47,7 +47,7 @@ SSH-действия по Linux (built-in + `Actions\*.json`). Лаба: CentOS 
 
 ```powershell
 dotnet run --project .\src\LinuxOps\LinuxOps.csproj -c Release
-dotnet publish .\src\LinuxOps\LinuxOps.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o .\dist\LinuxOps-0.3.80\
+dotnet publish .\src\LinuxOps\LinuxOps.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=embedded -o .\dist\LinuxOps-0.3.81\
 ```
 
 Подробности: [`docs/linuxops/SKELETON.md`](docs/linuxops/SKELETON.md).

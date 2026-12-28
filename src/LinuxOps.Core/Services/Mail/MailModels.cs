@@ -140,7 +140,7 @@ public sealed record MailHit
     /// <summary>Какое слово нашлось и где: «Moose — в файле; Jely Fish — тема, текст».</summary>
     public string Found { get; init; } = "";
 
-    /// <summary>Переписка между списками: «1 → 2», «2 → 1», «1 ↔ 2», «? → 2» — отправитель старого письма не распознан; при группе — «1 → 2, через sales@…».</summary>
+    /// <summary>Переписка между списками: «1 → 2», «2 → 1», «1 ↔ 2», «? → 2» — отправитель старого или удалённого письма не определён; при группе — «1 → 2, через sales@…».</summary>
     public string Direction { get; init; } = "";
     /// <summary>Это же письмо в других ящиках (только в переписке между списками).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<MailHit> Copies { get; set; } = [];
