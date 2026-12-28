@@ -95,6 +95,7 @@ public static partial class MailSearch
             checkedBoxes = results.Select(r => r with { Found = by[r.Box.Address].Count(), Bytes = by[r.Box.Address].Sum(h => h.Size) });
             if (pair.Note.Length > 0) report.Notes.Add(pair.Note);
             report.Notes.AddRange(pair.Leftovers());
+            report.Names.AddRange(pair.Names());
         }
         report.Boxes.AddRange(checkedBoxes.OrderByDescending(r => r.Found).ThenBy(r => r.Box.Address, StringComparer.OrdinalIgnoreCase));
         report.Hits.AddRange(all.OrderByDescending(h => h.Received));
@@ -411,10 +412,19 @@ public static partial class MailSearch
                 if (body is not null && chunk[i].HasAttachments && (inFile || words.Count > 1))
                     foreach (var w in MailMatch.Hidden(full, parts))
                         if (words.Count == 1 || w.Any(char.IsLetterOrDigit) && (await inFiles(w, true)).Contains(chunk[i].Id)) inside.Add(w);
-                result.Add(chunk[i] with { Direction = direction, InFile = inFile, Found = MailMatch.Found(full, parts, inside, inFile && inside.Count == 0), Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
+                result.Add(chunk[i] with { Direction = direction, SentBy = SentBy(item, pair), InFile = inFile, Found = MailMatch.Found(full, parts, inside, inFile && inside.Count == 0), Attachments = string.Join("; ", names), To = people.Count > 0 ? string.Join("; ", people) : chunk[i].To });
             }
         }
         return result;
+    }
+
+    /// <summary>Фактический отправитель, если это не тот, кто в «От». Внутренний /o=… без SMTP сверяем по имени: это может быть тот же человек.</summary>
+    private static string SentBy(XElement item, MailPair? pair)
+    {
+        if (Mailboxes(item, "From").FirstOrDefault() is not { } from || Mailboxes(item, "Sender").FirstOrDefault() is not { } by || from.Address.Length + from.Name.Length == 0 || by.Address.Length + by.Name.Length == 0) return "";
+        if (by.Address.Length > 0 && by.Address.Equals(from.Address, StringComparison.OrdinalIgnoreCase) || pair?.Same(from, by) == true) return "";
+        if (!(MailPair.IsSmtp(from.Address) && MailPair.IsSmtp(by.Address)) && by.Name.Equals(from.Name, StringComparison.OrdinalIgnoreCase)) return "";
+        return by.Name.Length > 0 && !MailPair.IsSmtp(by.Address) ? by.Name : by.Display;
     }
 
     private static IEnumerable<MailBox> Mailboxes(XElement item, string field) => item.Element(T + field)?.Elements(T + "Mailbox")

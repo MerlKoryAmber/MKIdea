@@ -67,6 +67,9 @@ public class MailPairTests
     [InlineData("a@x.ru, Петров", "a@x.ru|Петров")]
     [InlineData("a@x.ru, Иванов <i@x.ru>, Петров", "a@x.ru|i@x.ru|Петров")]
     [InlineData("A@x.ru;a@x.ru", "A@x.ru")]
+    [InlineData("Ivan Ivanov@Company\nIvanov, Ivan/HQ/My Company@Company", "Ivan Ivanov@Company|Ivanov, Ivan/HQ/My Company@Company")]
+    [InlineData("a@x.ru it/help@x.ru", "a@x.ru|it/help@x.ru")]
+    [InlineData("Ivan Ivanov/HQ/Company@Company\nCN=Petr Petrov/O=Company", "Ivan Ivanov/HQ/Company@Company|CN=Petr Petrov/O=Company")]
     public void Parse_SecondList(string text, string expected)
     {
         var list = MailPair.Parse(text);
@@ -161,6 +164,51 @@ public class MailPairTests
         // двое с одним именем — по имени не узнаём никого
         p.Titles(p.People[0], ["Ivan Ivanov"]);
         Assert.Equal("", p.Match("a@x.ru", [ivan], [other]));
+    }
+
+    [Fact]
+    public void Names_FromSkippedLetters_AreAllKept_AndSaved()
+    {
+        var p = new MailPair(Boxes("a@x.ru"), ["c@x.ru"]);
+        for (var i = 0; i < 6000; i++) p.Skipped([new($"User{i} Test/HQ/Company", "")], []);
+        p.Skipped([new("User7 Test/HQ/Company", "")], []);
+        p.Skipped([new("=evil/HQ", "")], []);
+        p.Skipped([new("Ivan Ivanov@Company", ""), new("Ivanov, Ivan@Company", ""), new("*", ""), new("Я", ""), new("a;b/HQ", "")], []);
+        p.Skipped([new("zed@y.ru", "Зед")], Boxes("c@x.ru"));
+        var r = new MailReport();
+        r.Names.AddRange(p.Names());
+        Assert.Equal(6007, r.Names.Count);
+        Assert.Equal(new MailSeenName("User7 Test/HQ/Company", 2, false), r.Names[0]);
+        Assert.Equal(new MailSeenName("zed@y.ru", 1, true), r.Names[^1]);
+        Assert.Contains("всего 6006", string.Join("\n", p.Leftovers()));
+        var csv = MailReportWriter.NamesText(r, false);
+        Assert.Contains("User7 Test/HQ/Company;2;без почтового адреса", csv);
+        Assert.Contains("'=evil/HQ;1", csv);
+        Assert.Contains("zed@y.ru;1;", csv);
+        var txt = MailReportWriter.NamesText(r, true);
+        Assert.DoesNotContain("zed@y.ru", txt);
+        Assert.Equal(6002, MailPair.Parse(txt).Count); // вставляется во второй список как есть
+        Assert.Throws<InvalidOperationException>(() => MailPair.Parse("a@x.ru / b@x.ru"));
+        Assert.Contains("User5999 Test/HQ/Company", MailReportWriter.Html(r));
+    }
+
+    [Fact]
+    public void List_FiltersAndSorts()
+    {
+        MailHit a = new() { Id = "a", Subject = "Договор", SenderName = "Иванов", To = "Анна", Size = 10, Received = new(2015, 3, 1) },
+            b = new() { Id = "b", Subject = "акт", SenderName = "Петров", To = "Борис", Size = 900, Received = new(2020, 3, 1) },
+            c = new() { Id = "c", Subject = "Акт", SenderName = "Иванов", To = "Борис", Size = 50, Received = new(2018, 3, 1) };
+        string Sorted(string key, bool desc) { var l = new List<MailHit> { a, b, c }; l.Sort((x, y) => MailList.Compare(x, y, key, desc)); return string.Concat(l.Select(h => h.Id)); }
+        Assert.Equal("bca", Sorted("Received", true));
+        Assert.Equal("acb", Sorted("Received", false));
+        Assert.Equal("bca", Sorted("Size", true));
+        Assert.Equal("bca", Sorted("Subject", false)); // «акт» и «Акт» равны — новое выше
+        Assert.Equal("cab", Sorted("Sender", false));
+        string Found(string text) => string.Concat(new[] { a, b, c }.Where(h => MailList.Matches(h, MailList.Words(text))).Select(h => h.Id));
+        Assert.Equal("abc", Found("  "));
+        Assert.Equal("c", Found("борис ИВАН"));
+        Assert.Equal("a", Found("03.2015"));
+        Assert.Equal("", Found("сидоров"));
     }
 
     [Fact]

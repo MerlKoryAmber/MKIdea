@@ -38,7 +38,7 @@ public partial class MailViewModel
     private void ExportBoxes()
     {
         if (Server() is not { } s) return;
-        var boxes = Hits.Where(r => r.IsChecked).SelectMany(r => r.All).Select(h => h.Mailbox);
+        var boxes = Shown.Where(r => r.IsChecked).SelectMany(r => r.All).Select(h => h.Mailbox);
         if (!boxes.Any() && Selected is { } one) boxes = [one.Hit.Mailbox];
         new MailPstWindow(s, boxes.Distinct(StringComparer.OrdinalIgnoreCase)) { Owner = OwnerWin() }.ShowDialog();
     }
@@ -74,7 +74,7 @@ public partial class MailViewModel
     [RelayCommand(CanExecute = nameof(CanAct))]
     private async Task ExportEml()
     {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
+        var rows = Shown.Where(r => r.IsChecked && !r.Deleted).ToList();
         var dlg = new OpenFolderDialog { Title = $"Папка для писем: {rows.Count}" };
         if (rows.Count == 0 || dlg.ShowDialog(OwnerWin()) != true) return;
         var folder = NewFolder(dlg.FolderName);
@@ -92,10 +92,10 @@ public partial class MailViewModel
     [RelayCommand(CanExecute = nameof(CanPst))]
     private async Task ExportPst()
     {
-        var marked = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
-        var rows = marked.Count > 0 ? marked : Hits.Where(r => !r.Deleted).ToList();
+        var marked = Shown.Where(r => r.IsChecked && !r.Deleted).ToList();
+        var rows = marked.Count > 0 ? marked : Shown.Where(r => !r.Deleted).ToList();
         var size = rows.Sum(r => r.Hit.Size) / 1048576.0;
-        var dlg = new SaveFileDialog { Title = $"В PST: {(marked.Count > 0 ? "отмеченные письма" : "все найденные письма")}, {rows.Count} (около {size:0.#} МБ)", Filter = "Файл данных Outlook (*.pst)|*.pst",
+        var dlg = new SaveFileDialog { Title = $"В PST: {(marked.Count > 0 ? "отмеченные письма" : ListInfo.Length > 0 ? "показанные письма" : "все найденные письма")}, {rows.Count} (около {size:0.#} МБ)", Filter = "Файл данных Outlook (*.pst)|*.pst",
             FileName = $"mail-{DateTime.Now:yyyyMMdd-HHmm}.pst", DefaultExt = ".pst", AddExtension = true };
         if (dlg.ShowDialog(OwnerWin()) != true) return;
         await Act("Пишу PST…", async (progress, token) =>
@@ -136,7 +136,7 @@ public partial class MailViewModel
     [RelayCommand(CanExecute = nameof(CanAct))]
     private async Task Delete()
     {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted).ToList();
+        var rows = Shown.Where(r => r.IsChecked && !r.Deleted).ToList();
         if (rows.Count == 0 || MailDialogs.Delete(OwnerWin(), rows.Select(r => r.Hit).ToList()) is not { } plan) return;
         await Act("Удаляю…", async (progress, token) =>
         {
@@ -153,22 +153,28 @@ public partial class MailViewModel
             var errors = new Dictionary<MailHit, string>(ReferenceEqualityComparer.Instance);
             foreach (var r in list) errors[r.Hit] = r.Error;
             var how = (plan.Hard ? " безвозвратно" : ", можно восстановить") + (folder.Length > 0 ? ", есть копия" : "");
-            foreach (var row in rows)
+            _applying = true; // отметки снимаем разом, счёт — один раз в конце
+            try
             {
-                var gone = row.All.Where(h => errors.TryGetValue(h, out var e) && e.Length == 0).ToList();
-                var left = row.All.Where(h => !gone.Contains(h, ReferenceEqualityComparer.Instance)).ToList();
-                var fault = left.Select(h => errors.GetValueOrDefault(h, "")).FirstOrDefault(e => e.Length > 0) is { } why ? "не удалено: " + why : "";
-                if (gone.Count == 0) { if (fault.Length > 0) row.State = fault; continue; }
-                if (left.Count == 0) row.State = MailRow.DeletedPrefix + how;
-                else
+                foreach (var row in rows)
                 {
-                    var (old, at) = (row.Hit, _report?.Hits.FindIndex(h => ReferenceEquals(h, row.Hit)) ?? -1);
-                    row.Hit = left[0] with { Direction = old.Direction, To = old.To, Found = old.Found, Copies = left.Skip(1).ToList(),
-                        State = $"убрано из ящиков: {string.Join(", ", gone.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase))}{how}{(fault.Length > 0 ? "; " + fault : "")}" };
-                    if (at >= 0) _report!.Hits[at] = row.Hit;
+                    var gone = row.All.Where(h => errors.TryGetValue(h, out var e) && e.Length == 0).ToList();
+                    var left = row.All.Where(h => !gone.Contains(h, ReferenceEqualityComparer.Instance)).ToList();
+                    var fault = left.Select(h => errors.GetValueOrDefault(h, "")).FirstOrDefault(e => e.Length > 0) is { } why ? "не удалено: " + why : "";
+                    if (gone.Count == 0) { if (fault.Length > 0) row.State = fault; continue; }
+                    if (left.Count == 0) row.State = MailRow.DeletedPrefix + how;
+                    else
+                    {
+                        var (old, at) = (row.Hit, _report?.Hits.FindIndex(h => ReferenceEquals(h, row.Hit)) ?? -1);
+                        row.Hit = left[0] with { Direction = old.Direction, To = old.To, Found = old.Found, Copies = left.Skip(1).ToList(),
+                            State = $"убрано из ящиков: {string.Join(", ", gone.Select(h => h.Mailbox).Distinct(StringComparer.OrdinalIgnoreCase))}{how}{(fault.Length > 0 ? "; " + fault : "")}" };
+                        if (at >= 0) _report!.Hits[at] = row.Hit;
+                    }
+                    row.IsChecked = false;
                 }
-                row.IsChecked = false;
             }
+            finally { _applying = false; }
+            CountChecked();
             var bad = list.Where(r => r.Error.Length > 0).ToList();
             Log(plan.Hard ? "Mail: удаление безвозвратно" : "Mail: удаление", bad.Count == 0 ? "OK" : "WARN", $"Удалено писем: {list.Count - bad.Count} из {list.Count}",
                 $"Копия: {(folder.Length > 0 ? folder : "нет")}\nУчётка: {_server.Account}\n{Lines(list)}", "delete");
@@ -180,7 +186,7 @@ public partial class MailViewModel
     [RelayCommand(CanExecute = nameof(CanAct))]
     private async Task DeleteAttachments()
     {
-        var rows = Hits.Where(r => r.IsChecked && !r.Deleted && r.All.Any(h => h.HasAttachments)).ToList();
+        var rows = Shown.Where(r => r.IsChecked && !r.Deleted && r.All.Any(h => h.HasAttachments)).ToList();
         if (rows.Count == 0) { AppDialog.Info(OwnerWin(), "У отмеченных писем нет вложений.", "Mail"); return; }
         (List<MailAttachment> Found, List<string> Errors)? got = null;
         await Act("Читаю вложения…", async (progress, token) =>

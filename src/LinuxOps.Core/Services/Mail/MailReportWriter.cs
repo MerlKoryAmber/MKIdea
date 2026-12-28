@@ -11,9 +11,9 @@ public static class MailReportWriter
     {
         var sb = new StringBuilder();
         void Row(params string[] cells) => sb.AppendLine(string.Join(";", cells.Select(Cell)));
-        Row("Ящик", "Где", "Папка", "Получено", "Отправитель", "Адрес отправителя", "Кому", "Тема", "Размер, байт", "Есть вложения", "Вложения", "Message-ID", "Действие", "Слово внутри файла", "Найдено", "Направление");
+        Row("Ящик", "Где", "Папка", "Получено", "Отправитель", "Адрес отправителя", "Кому", "Тема", "Размер, байт", "Есть вложения", "Вложения", "Message-ID", "Действие", "Слово внутри файла", "Найдено", "Направление", "Отправил на самом деле");
         foreach (var h in r.Hits)
-            Row(h.MailboxText, h.Store, h.Folder, h.ReceivedText, h.SenderName, h.SenderAddress, h.To, h.Subject, h.Size.ToString(), h.HasAttachments ? "да" : "", h.Attachments, h.MessageId, h.State, h.InFile ? "да" : "", h.Found, h.Direction);
+            Row(h.MailboxText, h.Store, h.Folder, h.ReceivedText, h.SenderName, h.SenderAddress, h.To, h.Subject, h.Size.ToString(), h.HasAttachments ? "да" : "", h.Attachments, h.MessageId, h.State, h.InFile ? "да" : "", h.Found, h.Direction, h.SentBy);
         return sb.ToString();
     }
 
@@ -55,7 +55,36 @@ public static class MailReportWriter
         sb.Append($"</table><h2>Письма</h2><table><tr><th>Получено{(pair ? "<th>Направление" : "")}<th>Ящик<th>Папка<th>Отправитель<th>Получатель<th>Тема<th>Найдено<th>Размер<th>Вложения<th>Действие</tr>");
         foreach (var h in r.Hits)
             sb.Append($"<tr><td>{E(h.ReceivedText)}{(pair ? "<td>" + E(h.Direction) : "")}<td>{E(h.MailboxText)}<td>{E(h.Place)}<td>{E(h.SenderText)}<td>{E(h.To)}<td>{E(h.SubjectText)}<td>{E(h.Found)}<td>{E(h.SizeText)}<td>{E((h.Attachments.Length > 0 ? h.Attachments : h.AttachText) + (h.InFile && h.Attachments.Length > 0 ? " — слово внутри файла" : ""))}<td>{E(h.State)}</tr>");
-        return sb.Append("</table></html>").ToString();
+        sb.Append("</table>");
+        if (r.Names.Count > 0)
+        {
+            sb.Append("<h2>Имена из писем, не попавших в результат</h2><table><tr><th>Как записано в письме<th>Писем<th>Что это</tr>");
+            foreach (var n in r.Names) sb.Append($"<tr><td>{E(n.Name)}<td>{n.Letters}<td>{Kind(n)}</tr>");
+            sb.Append("</table>");
+        }
+        return sb.Append("</html>").ToString();
+    }
+
+    private static string Kind(MailSeenName n) => n.Stranger ? "посторонний, писал людям из второго списка" : "без почтового адреса";
+
+    /// <summary>Имена из непоказанных писем: .txt — по одному в строке, можно вставить во второй список; иначе CSV. Возвращает, сколько имён не вошло в .txt: второй список их не примет.</summary>
+    public static int SaveNames(MailReport r, string path)
+    {
+        var txt = Path.GetExtension(path).Equals(".txt", StringComparison.OrdinalIgnoreCase);
+        File.WriteAllText(path, NamesText(r, txt), new UTF8Encoding(true));
+        return txt ? r.Names.Count(n => !n.Stranger && !MailPair.Fits(n.Name)) : 0;
+    }
+
+    internal static string NamesText(MailReport r, bool txt)
+    {
+        var sb = new StringBuilder();
+        if (txt) foreach (var n in r.Names.Where(n => !n.Stranger && MailPair.Fits(n.Name)).OrderBy(n => n.Name, StringComparer.CurrentCultureIgnoreCase)) sb.AppendLine(n.Name);
+        else
+        {
+            sb.AppendLine("Как записано в письме;Писем;Что это");
+            foreach (var n in r.Names) sb.AppendLine($"{Cell(n.Name)};{n.Letters};{Cell(Kind(n))}");
+        }
+        return sb.ToString();
     }
 
     /// <summary>По расширению файла: .html — отчёт для чтения, иначе CSV с BOM, чтобы Excel понял кириллицу.</summary>

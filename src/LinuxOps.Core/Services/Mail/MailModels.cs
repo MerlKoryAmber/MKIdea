@@ -151,7 +151,10 @@ public sealed record MailHit
     public bool InRecoverable => Store.StartsWith(MailSearch.StoreRecoverable, StringComparison.Ordinal);
 
     public string SubjectText => Subject.Length > 0 ? Subject : "(без темы)";
-    public string SenderText => SenderAddress.Length == 0 ? SenderName : SenderName.Length > 0 && !SenderName.Equals(SenderAddress, StringComparison.OrdinalIgnoreCase) ? $"{SenderName} <{SenderAddress}>" : SenderAddress;
+    /// <summary>Кто отправил на самом деле, если в «От» другой: письмо от чужого имени или пересланное приглашение на встречу (в «От» остаётся организатор).</summary>
+    public string SentBy { get; init; } = "";
+    public string SenderText => SentBy.Length > 0 ? $"{SentBy} от имени {FromText}" : FromText;
+    private string FromText => SenderAddress.Length == 0 ? SenderName : SenderName.Length > 0 && !SenderName.Equals(SenderAddress, StringComparison.OrdinalIgnoreCase) ? $"{SenderName} <{SenderAddress}>" : SenderAddress;
     public string ReceivedText => Received == default ? "" : Received.ToString("dd.MM.yyyy HH:mm");
     public string SizeText => Size >= 1 << 20 ? $"{Size / 1048576.0:0.0} МБ" : $"{Math.Max(1, Size / 1024)} КБ";
     public string Place => Store == MailSearch.StoreMail ? Folder : $"{Store}: {Folder}";
@@ -177,6 +180,8 @@ public sealed class MailReport
     public int Requested { get; set; }
     /// <summary>Оговорки ко всему поиску, а не к одному ящику.</summary>
     public List<string> Notes { get; init; } = [];
+    /// <summary>Переписка: имена без почтового адреса и посторонние из писем, не попавших в результат.</summary>
+    public List<MailSeenName> Names { get; init; } = [];
     public bool Cancelled { get; set; }
 
     public string Summary

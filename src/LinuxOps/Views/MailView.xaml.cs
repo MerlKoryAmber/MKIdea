@@ -20,6 +20,7 @@ public partial class MailView : UserControl
             if (e.NewValue is not MailViewModel vm) return;
             vm.PropertyChanged += Sync;
             ShowLetter(vm.Details);
+            ShowSort(vm);
         };
     }
 
@@ -34,6 +35,7 @@ public partial class MailView : UserControl
             case nameof(MailViewModel.HasStates): StateColumn.Width = vm.HasStates ? 170 : 0; break;
             case nameof(MailViewModel.HasFound): FoundColumn.Width = vm.HasFound ? 170 : 0; break;
             case nameof(MailViewModel.HasDirection): DirectionColumn.Width = vm.HasDirection ? 100 : 0; break;
+            case nameof(MailViewModel.SortKey) or nameof(MailViewModel.SortDesc): ShowSort(vm); break;
             case nameof(MailViewModel.Details): ShowLetter(vm.Details); break;
         }
     }
@@ -59,6 +61,22 @@ public partial class MailView : UserControl
         // первое найденное слово ниже видимой части — прокрутить к нему
         if (p.Inlines.OfType<Run>().FirstOrDefault(r => ReferenceEquals(r.Background, MarkBack)) is { } first)
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => first.BringIntoView());
+    }
+
+    private void Header_Click(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is GridViewColumnHeader { Tag: string key } && DataContext is MailViewModel vm) vm.SortBy(key);
+    }
+
+    /// <summary>Стрелка у столбца, по которому отсортировано.</summary>
+    private void ShowSort(MailViewModel vm)
+    {
+        foreach (var col in ((GridView)HitsList.View).Columns)
+        {
+            if (col.Header is not GridViewColumnHeader { Tag: string key } h) continue;
+            var name = (h.Content?.ToString() ?? "").TrimEnd(' ', '▲', '▼');
+            h.Content = key == vm.SortKey ? name + (vm.SortDesc ? " ▼" : " ▲") : name;
+        }
     }
 
     private void AllBox_Changed(object sender, RoutedEventArgs e) => ((MailViewModel)DataContext).AllChecked = AllBox.IsChecked == true;

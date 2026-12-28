@@ -55,6 +55,7 @@ public partial class MailViewModel : ObservableObject
     private MailQuery _shown = new(); // условия показанного поиска: поля слева могли уже поправить
     private CancellationTokenSource? _reading;
     private string _queryName = "";
+    private int _hiddenChecked;
 
     public Func<Window?>? Owner { get; set; }
     private Window OwnerWin() => Owner?.Invoke() ?? Application.Current.MainWindow!;
@@ -106,7 +107,7 @@ public partial class MailViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EmptyText), nameof(NotBusy))]
     [NotifyCanExecuteChangedFor(nameof(SearchCommand), nameof(StopCommand), nameof(ReportCommand), nameof(ConnectCommand),
-        nameof(TrackCommand), nameof(ExportBoxesCommand), nameof(ExportPstCommand), nameof(ExportEmlCommand), nameof(DeleteCommand), nameof(DeleteAttachmentsCommand))]
+        nameof(TrackCommand), nameof(ExportBoxesCommand), nameof(ExportPstCommand), nameof(ExportEmlCommand), nameof(DeleteCommand), nameof(DeleteAttachmentsCommand), nameof(SaveNamesCommand))]
     private bool busy;
     [ObservableProperty] private string status = "";
     [ObservableProperty] private string summary = "";
@@ -135,6 +136,7 @@ public partial class MailViewModel : ObservableObject
 
     public MailViewModel()
     {
+        HitsView = new System.Windows.Data.ListCollectionView(Hits) { CustomSort = new ByColumn(SortKey, SortDesc) };
         scope = Scopes[0];
         words = WordModes[0];
         Period = Periods[2];
@@ -143,11 +145,11 @@ public partial class MailViewModel : ObservableObject
         LoadQueries();
     }
 
-    public string CheckedText => CheckedCount > 0 ? $"Отмечено: {CheckedCount}" : "";
+    public string CheckedText => CheckedCount + _hiddenChecked == 0 ? "" : $"Отмечено: {CheckedCount}" + (_hiddenChecked > 0 ? $" · ещё {_hiddenChecked} скрыто поиском, действия их не затронут" : "");
     public string ScopeHint => Scope.Hint;
     public bool NotPair => !PairMode;
     public bool NeedsScopeValue => Scope.Kind != MailDirectory.All;
-    public string EmptyText => Busy || Hits.Count > 0 ? "" : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.";
+    public string EmptyText => Busy || Hits.Count > 0 && !HitsView.IsEmpty ? "" : Hits.Count > 0 ? "Среди найденного такого нет — измените поиск по списку." : _report is null ? "Задайте условия слева и нажмите «Найти»." : "Писем по этим условиям не найдено.";
 
     partial void OnPeriodChanged(MailPeriod? value)
     {
@@ -173,7 +175,7 @@ public partial class MailViewModel : ObservableObject
     {
         if (_applying) return;
         _applying = true;
-        foreach (var r in Hits) r.IsChecked = value && !r.Deleted;
+        foreach (var r in Shown.ToList()) r.IsChecked = value && !r.Deleted;
         _applying = false;
         CountChecked();
     }
@@ -181,9 +183,17 @@ public partial class MailViewModel : ObservableObject
     private void CountChecked()
     {
         if (_applying) return;
-        CheckedCount = Hits.Count(r => r.IsChecked);
+        var (marked, live) = (0, 0);
+        foreach (var r in Shown)
+        {
+            if (r.IsChecked) marked++;
+            if (!r.Deleted) live++;
+        }
+        _hiddenChecked = HitsView.Filter is null ? 0 : Hits.Count(r => r.IsChecked) - marked;
+        CheckedCount = marked;
+        OnPropertyChanged(nameof(CheckedText));
         _applying = true;
-        AllChecked = CheckedCount > 0 && CheckedCount == Hits.Count(r => !r.Deleted);
+        AllChecked = CheckedCount > 0 && CheckedCount == live;
         _applying = false;
     }
 
@@ -335,7 +345,7 @@ public partial class MailViewModel : ObservableObject
     public bool NotBusy => !Busy;
     private bool CanReport => !Busy && _report is not null;
     private bool CanAct => !Busy && CheckedCount > 0;
-    private bool CanPst => !Busy && Hits.Any(r => !r.Deleted);
+    private bool CanPst => !Busy && Shown.Any(r => !r.Deleted);
 
     [RelayCommand(CanExecute = nameof(NotBusy))]
     private void Connect()
@@ -392,7 +402,9 @@ public partial class MailViewModel : ObservableObject
 
         Busy = true;
         _report = null;
+        NamesCount = 0;
         Hits.Clear();
+        ListFilter = "";
         HasStates = false;
         CountChecked();
         Selected = null;
@@ -416,16 +428,16 @@ public partial class MailViewModel : ObservableObject
             Status = $"Ящиков: {pair?.Boxes.Count ?? boxes.Count}, ищу…";
             var report = await Task.Run(() => MailSearch.Run(server, where, boxes, q,
                 m => ui.BeginInvoke(() => { if (Busy && !token.IsCancellationRequested) (Status, Progress) = ("ищу…", m); }),
-                part => ui.BeginInvoke(() => { if (Busy) Show(part); }), token, pair));
+                part => ui.BeginInvoke(() => { if (Busy) { Show(part); CountShown(); } }), token, pair));
             _report = report;
             // письмо, которое открыли, пока шёл поиск, остаётся открытым и второй раз не читается
             var (open, read) = (Selected?.Hit.Id, Hits.Where(r => r.Content is not null).ToList());
-            Hits.Clear();
-            Show(report.Hits);
+            ShowAll(report.Hits);
+            NamesCount = report.Names.Count;
             foreach (var r in read) if (Hits.FirstOrDefault(x => x.Hit.Id == r.Hit.Id) is { } same) same.Content = r.Content;
-            Selected = Hits.FirstOrDefault(r => r.Hit.Id == open) ?? Hits.FirstOrDefault();
+            Selected = Hits.FirstOrDefault(r => r.Hit.Id == open) ?? Shown.FirstOrDefault();
             Summary = report.Summary;
-            Problems = report.ProblemsText;
+            Problems = report.ProblemsText + (HasNames ? "\nВесь список имён — кнопкой «Сохранить список имён» ниже." : "");
             Log("Mail: поиск", report.Boxes.All(b => b.Complete) ? "OK" : "WARN", report.Summary, $"Где: {where}\nУсловия: {q.Describe()}\nУчётка: {server.Account}\n{report.ProblemsText}");
         }
         catch (OperationCanceledException) { Summary = "Поиск остановлен до начала."; }

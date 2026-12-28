@@ -72,7 +72,7 @@ public sealed class MailPair
         }
         void Plain(string s)
         {
-            if (!s.Contains('@')) { list.Add(s.Trim(' ', ',')); return; }
+            if (!s.Contains('@') || IsNotes(s)) { list.Add(s.Trim(' ', ',')); return; }
             foreach (var part in s.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var words = part.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -86,6 +86,21 @@ public sealed class MailPair
         if (list.FirstOrDefault(s => s.Contains('*')) is { } star) throw new InvalidOperationException($"Второй список: «*» внутри не поддерживается ({star}). Напишите просто часть имени или адреса.");
         if (list.FirstOrDefault(s => s.Length < 2 || !s.Any(char.IsLetterOrDigit)) is { } tiny) throw new InvalidOperationException($"Второй список: «{tiny}» — слишком коротко, подойдёт почти любое письмо.");
         return list;
+    }
+
+    /// <summary>Запись Lotus целиком: «Ivan Ivanov/HQ/Company@Company», «Ivan Ivanov@Company». Домен Notes — без точки, этим она отличается от имени рядом с почтовым адресом.</summary>
+    private static bool IsNotes(string s)
+    {
+        var at = s.IndexOf('@');
+        if (at <= 0 || at != s.LastIndexOf('@') || s.AsSpan(at).IndexOfAny('.', ',') >= 0) return false;
+        return s.AsSpan(0, at).Contains('/') || !s.Contains(',') && !s.AsSpan(at).Contains(' ');
+    }
+
+    /// <summary>Имя можно вставить во второй список, и оно останется одной записью.</summary>
+    internal static bool Fits(string name)
+    {
+        try { return Parse(name) is [var one] && one == name; }
+        catch (InvalidOperationException) { return false; }
     }
 
     /// <summary>Другие адреса того же человека. Если под другим адресом он уже записан отдельно — это один человек.</summary>
@@ -172,7 +187,7 @@ public sealed class MailPair
             _byTitle[t] = _byTitle.TryGetValue(t, out var other) && !ReferenceEquals(other, p) ? null : p;
     }
 
-    private bool Same(MailBox a, MailBox b) => a.Address.Length > 0 && a.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase) || Known(a) is { } p && ReferenceEquals(p, Known(b));
+    internal bool Same(MailBox a, MailBox b) => a.Address.Length > 0 && a.Address.Equals(b.Address, StringComparison.OrdinalIgnoreCase) || Known(a) is { } p && ReferenceEquals(p, Known(b));
 
     /// <summary>Куски сверяем с именем и адресом, в том числе записанным по-лотусовски; во внутреннем /o=… — служебные слова, общие для всех.</summary>
     private bool InSecond(MailBox m) => Known(m) is { Second: true }
@@ -180,22 +195,25 @@ public sealed class MailPair
 
     // ---------- что осталось за кадром — в итог поиска ----------
 
-    private const int MaxNames = 5000;
     private readonly ConcurrentDictionary<string, int> _strangers = new(StringComparer.OrdinalIgnoreCase), _oldNames = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Письмо не подошло: запоминаем посторонних, писавших людям из второго списка, и имена без почтового адреса — среди них могут быть нужные люди.</summary>
     internal void Skipped(IEnumerable<MailBox> from, IReadOnlyCollection<MailBox> to)
     {
         var senders = from.ToList();
-        void Count(ConcurrentDictionary<string, int> d, string name) { if (name.Length > 0 && (d.Count < MaxNames || d.ContainsKey(name))) d.AddOrUpdate(name, 1, (_, n) => n + 1); }
+        void Count(ConcurrentDictionary<string, int> d, string name) { if (name.Length > 0) d.AddOrUpdate(name, 1, (_, n) => n + 1); }
         if (senders.FirstOrDefault(s => IsSmtp(s.Address)) is { } who && Known(who) is not { First: true } && to.Any(InSecond)) Count(_strangers, who.Address);
         foreach (var name in senders.Concat(to).Where(m => !IsSmtp(m.Address) && !m.Address.StartsWith("/o=", StringComparison.OrdinalIgnoreCase) && Known(m) is null)
             .Select(m => m.Address.Length > 0 ? m.Address : m.Name).Distinct(StringComparer.OrdinalIgnoreCase)) Count(_oldNames, name);
     }
 
+    /// <summary>Все такие имена, частые первыми.</summary>
+    internal IEnumerable<MailSeenName> Names() => _oldNames.Select(x => new MailSeenName(x.Key, x.Value, false)).Concat(_strangers.Select(x => new MailSeenName(x.Key, x.Value, true)))
+        .OrderBy(x => x.Stranger).ThenByDescending(x => x.Letters).ThenBy(x => x.Name, StringComparer.OrdinalIgnoreCase);
+
     internal IEnumerable<string> Leftovers()
     {
-        static string Top(ConcurrentDictionary<string, int> d) => string.Join("; ", d.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Take(8).Select(x => $"{x.Key} ({x.Value})")) + (d.Count > 8 ? $"; … всего {d.Count}" : "");
+        static string Top(ConcurrentDictionary<string, int> d) => string.Join("; ", d.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.OrdinalIgnoreCase).Take(8).Select(x => $"{x.Key} ({x.Value})")) + (d.Count > 8 ? $"; … всего {d.Count}, полный список — в отчёте HTML" : "");
         if (!_oldNames.IsEmpty) yield return "в непоказанных письмах есть люди, записанные без почтового адреса (так бывает после Lotus): " + Top(_oldNames) + ". Если среди них нужный человек — добавьте во второй список часть имени в таком виде";
         if (!_strangers.IsEmpty) yield return "не показаны письма людям из второго списка от посторонних: " + Top(_strangers) + ". Если это старый адрес ящика — добавьте его владельцу в AD (proxyAddresses)";
     }

@@ -143,13 +143,13 @@
               <Button Content="В .eml…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportEmlCommand}"
                       AutomationProperties.AutomationId="MailEml" ToolTip="Выгрузить отмеченные письма файлами .eml, со вложениями"/>
               <Button Content="В PST…" Style="{StaticResource Btn}" Height="28" MinWidth="76" Margin="0,0,6,0" Command="{Binding ExportPstCommand}"
-                      AutomationProperties.AutomationId="MailPst" ToolTip="Отмеченные письма, а если отметок нет — все найденные, в один файл PST на этом компьютере. Внутри папки по ящикам. Outlook не нужен"/>
+                      AutomationProperties.AutomationId="MailPst" ToolTip="Отмеченные письма, а если отметок нет — все показанные в списке, в один файл PST на этом компьютере. Внутри папки по ящикам. Outlook не нужен"/>
               <Button Content="Удалить…" Style="{StaticResource Btn}" Height="28" MinWidth="84" Margin="0,0,6,0" Command="{Binding DeleteCommand}"
                       AutomationProperties.AutomationId="MailDelete" ToolTip="Удалить отмеченные письма из ящиков. Перед удалением — подтверждение и копия"/>
               <Button Content="Удалить вложения…" Style="{StaticResource Btn}" Height="28" MinWidth="130" Margin="0,0,6,0" Command="{Binding DeleteAttachmentsCommand}"
                       AutomationProperties.AutomationId="MailDelAtt" ToolTip="Убрать выбранные вложения из отмеченных писем. Сами письма остаются"/>
               <Button Content="Отчёт…" Style="{StaticResource Btn}" Height="28" MinWidth="80" Command="{Binding ReportCommand}"
-                      AutomationProperties.AutomationId="MailReport" ToolTip="Сохранить найденное: HTML или CSV для Excel"/>
+                      AutomationProperties.AutomationId="MailReport" ToolTip="Сохранить всё найденное, без учёта поиска по списку: HTML или CSV для Excel"/>
               <Button Content="Ящики в PST…" Style="{StaticResource Btn}" Height="28" MinWidth="104" Margin="6,0,0,0" Command="{Binding ExportBoxesCommand}"
                       AutomationProperties.AutomationId="MailPstBoxes" ToolTip="Не найденные письма, а ящики целиком или по датам: выгружает сам Exchange в сетевую папку"/>
             </WrapPanel>
@@ -166,6 +166,17 @@
             <TextBlock Text="{Binding Problems}" FontSize="11.5" Foreground="{DynamicResource WarnBrush}" TextWrapping="Wrap" Margin="0,3,0,0"
                        Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailProblems"/>
           </ScrollViewer>
+          <Button Content="{Binding NamesText}" Style="{StaticResource Btn}" Height="26" HorizontalAlignment="Left" Padding="10,0" Margin="0,4,0,0" Command="{Binding SaveNamesCommand}"
+                  Visibility="{Binding HasNames, Converter={StaticResource BoolVis}}" AutomationProperties.AutomationId="MailNames"
+                  ToolTip="Все имена без почтового адреса и посторонние из писем, не попавших в результат: таблица для Excel или текст, который можно вставить во второй список"/>
+          <DockPanel Margin="0,6,0,2">
+            <TextBlock Text="Поиск по найденному" DockPanel.Dock="Left" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="0,0,8,0"/>
+            <TextBlock Text="{Binding ListInfo}" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource MutedBrush}" Margin="8,0,0,0"
+                       Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailListInfo"/>
+            <TextBox Text="{Binding ListFilter, UpdateSourceTrigger=PropertyChanged, Delay=300}" Style="{StaticResource Fld}"
+                     AutomationProperties.AutomationId="MailListFilter" AutomationProperties.Name="Поиск по найденному"
+                     ToolTip="Слова через пробел, все сразу: тема, отправитель, получатель, ящик, папка, дата, вложения. Текст писем не проверяется. Сортировка — щелчок по заголовку столбца"/>
+          </DockPanel>
           <TextBlock Text="{Binding EmptyText}" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
                      Style="{StaticResource HideEmpty}" AutomationProperties.AutomationId="MailEmpty"/>
         </StackPanel>
@@ -175,14 +186,14 @@
             <RowDefinition Height="6"/>
             <RowDefinition Height="*" MinHeight="90"/>
           </Grid.RowDefinitions>
-          <ListView ItemsSource="{Binding Hits}" SelectedItem="{Binding Selected, Mode=TwoWay}" Margin="8,0" Background="Transparent" BorderThickness="0"
+          <ListView x:Name="HitsList" ItemsSource="{Binding HitsView}" IsSynchronizedWithCurrentItem="False" GridViewColumnHeader.Click="Header_Click" SelectedItem="{Binding Selected, Mode=TwoWay}" Margin="8,0" Background="Transparent" BorderThickness="0"
                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="MailHits">
             <ListView.View>
               <GridView>
                 <GridViewColumn Width="34">
                   <GridViewColumn.Header>
                     <CheckBox x:Name="AllBox" Checked="AllBox_Changed" Unchecked="AllBox_Changed"
-                              AutomationProperties.AutomationId="MailCheckAll" AutomationProperties.Name="Отметить все" ToolTip="Отметить все"/>
+                              AutomationProperties.AutomationId="MailCheckAll" AutomationProperties.Name="Отметить все" ToolTip="Отметить все показанные"/>
                   </GridViewColumn.Header>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate>
@@ -191,33 +202,42 @@
                     </DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn x:Name="StateColumn" Header="Сделано" Width="0" DisplayMemberBinding="{Binding State}"/>
-                <GridViewColumn Header="Получено" Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"/>
-                <GridViewColumn x:Name="DirectionColumn" Header="Направление" Width="0">
+                <GridViewColumn x:Name="StateColumn" Width="0" DisplayMemberBinding="{Binding State}"><GridViewColumnHeader Content="Сделано" Tag="State"/></GridViewColumn>
+                <GridViewColumn Width="118" DisplayMemberBinding="{Binding Hit.ReceivedText}"><GridViewColumnHeader Content="Получено" Tag="Received"/></GridViewColumn>
+                <GridViewColumn x:Name="DirectionColumn" Width="0">
+                  <GridViewColumnHeader Content="Направление" Tag="Direction"/>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate><TextBlock Text="{Binding Hit.Direction}" ToolTip="1 — «Где искать», 2 — второй список, ? — старое письмо, отправитель записан без почтового адреса и не распознан" TextTrimming="CharacterEllipsis"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Ящик" Width="130">
+                <GridViewColumn Width="130">
+                  <GridViewColumnHeader Content="Ящик" Tag="Mailbox"/>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate><TextBlock Text="{Binding Hit.MailboxText}" ToolTip="{Binding Hit.MailboxText}" TextTrimming="CharacterEllipsis"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Отправитель" Width="135" DisplayMemberBinding="{Binding Hit.SenderText}"/>
-                <GridViewColumn Header="Получатель" Width="135">
+                <GridViewColumn Width="135">
+                  <GridViewColumnHeader Content="Отправитель" Tag="Sender"/>
+                  <GridViewColumn.CellTemplate>
+                    <DataTemplate><TextBlock Text="{Binding Hit.SenderText}" ToolTip="{Binding Hit.SenderText}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                  </GridViewColumn.CellTemplate>
+                </GridViewColumn>
+                <GridViewColumn Width="135">
+                  <GridViewColumnHeader Content="Получатель" Tag="To"/>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate><TextBlock Text="{Binding Hit.To}" ToolTip="{Binding Hit.To}" TextTrimming="CharacterEllipsis"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Тема" Width="150" DisplayMemberBinding="{Binding Hit.SubjectText}"/>
-                <GridViewColumn x:Name="FoundColumn" Header="Найдено" Width="0">
+                <GridViewColumn Width="150" DisplayMemberBinding="{Binding Hit.SubjectText}"><GridViewColumnHeader Content="Тема" Tag="Subject"/></GridViewColumn>
+                <GridViewColumn x:Name="FoundColumn" Width="0">
+                  <GridViewColumnHeader Content="Найдено" Tag="Found"/>
                   <GridViewColumn.CellTemplate>
                     <DataTemplate><TextBlock Text="{Binding Hit.Found}" ToolTip="{Binding Hit.Found}" TextTrimming="CharacterEllipsis"/></DataTemplate>
                   </GridViewColumn.CellTemplate>
                 </GridViewColumn>
-                <GridViewColumn Header="Папка" Width="90" DisplayMemberBinding="{Binding Hit.Place}"/>
-                <GridViewColumn Header="Размер" Width="58" DisplayMemberBinding="{Binding Hit.SizeText}"/>
-                <GridViewColumn Header="Влож." Width="66" DisplayMemberBinding="{Binding Hit.AttachText}"/>
+                <GridViewColumn Width="90" DisplayMemberBinding="{Binding Hit.Place}"><GridViewColumnHeader Content="Папка" Tag="Place"/></GridViewColumn>
+                <GridViewColumn Width="76" DisplayMemberBinding="{Binding Hit.SizeText}"><GridViewColumnHeader Content="Размер" Tag="Size"/></GridViewColumn>
+                <GridViewColumn Width="72" DisplayMemberBinding="{Binding Hit.AttachText}"><GridViewColumnHeader Content="Влож." Tag="Attach"/></GridViewColumn>
               </GridView>
             </ListView.View>
           </ListView>

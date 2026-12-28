@@ -14,7 +14,7 @@ public class MailPairSearchTests
     private static readonly MailBox Anna = new("anna@x.ru", "Анна Белова"), Boris = new("boris@x.ru", "Борис Котов"),
         Ivanov = new("ivanov@ext.ru", "Иванов Иван"), Petrov = new("petrov@corp.com", "Petrov, Petr"), Other = new("zed@mail.ru", "Зед");
 
-    private sealed record Letter(string Id, string Mailbox, MailBox From, MailBox[] To, MailBox[] Cc, bool Sent = false);
+    private sealed record Letter(string Id, string Mailbox, MailBox From, MailBox[] To, MailBox[] Cc, bool Sent = false, MailBox? By = null);
     private static readonly MailBox AnnaInner = new("/o=X/ou=Y/cn=Recipients/cn=anna", "Анна Белова"), Sales = new("sales@x.ru", "Отдел продаж");
 
     private static readonly Letter[] Mail =
@@ -30,7 +30,10 @@ public class MailPairSearchTests
         new("sent-other", "anna@x.ru", Sales, [Other], [], true),
         new("old-in", "anna@x.ru", new("CN=Ivan Ivanov/OU=HQ/O=Company", "Ivan Ivanov/HQ/Company"), [new("Anna Belova/HQ/Company@Company", "Anna Belova/HQ/Company")], []),
         new("old-out", "anna@x.ru", new("CN=Anna Belova/OU=HQ/O=Company", "Anna Belova/HQ/Company"), [new("Ivan Ivanov/HQ/Company@Company", "Ivan Ivanov/HQ/Company")], []),
-        new("b-in", "boris@x.ru", Petrov, [Boris], [])
+        new("b-in", "boris@x.ru", Petrov, [Boris], []),
+        new("fw", "anna@x.ru", Other, [new("orlov@y.ru", "Орлов")], [], false, Anna),        // переслала приглашение: в «От» организатор
+        new("fw-no", "anna@x.ru", Other, [new("orlov@y.ru", "Орлов")], [], false, Other),
+        new("inner", "anna@x.ru", Anna, [new("orlov@y.ru", "Орлов")], [], false, AnnaInner)  // тот же человек, внутренний адрес
     ];
 
     private static async Task<(MailReport Report, List<string> Asked)> Search(string second, params string[] boxes)
@@ -81,7 +84,7 @@ public class MailPairSearchTests
                         new XElement(T + "Subject", l.Id), new XElement(T + "DateTimeReceived", "2026-12-01T10:00:00Z"), new XElement(T + "From", Person(l.From)))))))).ToArray());
             case "GetItem":
                 return Reply("GetItem", op.Descendants(T + "ItemId").Select(e => Mail.Single(l => l.Id == (string)e.Attribute("Id")!)).Select(l => (object)Ok("GetItem", new XElement(M + "Items",
-                    new XElement(T + "Message", new XElement(T + "From", Person(l.From)), new XElement(T + "ToRecipients", l.To.Select(Person)), new XElement(T + "CcRecipients", l.Cc.Select(Person)))))).ToArray());
+                    new XElement(T + "Message", new XElement(T + "From", Person(l.From)), l.By is null ? null : new XElement(T + "Sender", Person(l.By)), new XElement(T + "ToRecipients", l.To.Select(Person)), new XElement(T + "CcRecipients", l.Cc.Select(Person)))))).ToArray());
             default: throw new InvalidOperationException(op.Name.LocalName);
         }
     }
@@ -107,6 +110,16 @@ public class MailPairSearchTests
         // без контроллера домена — оговорка, но ящик проверен полностью
         Assert.StartsWith("контроллер домена не задан", report.ProblemsText);
         Assert.True(Assert.Single(report.Boxes).Complete);
+    }
+
+    [Fact]
+    public async Task Search_ShowsActualSender()
+    {
+        var (report, _) = await Search("orlov", "anna@x.ru");
+        Assert.Equal("fw 1 → 2, inner 1 → 2", Text(report));
+        Assert.Equal("Анна Белова <anna@x.ru> от имени Зед <zed@mail.ru>", report.Hits.Single(h => h.Id == "fw").SenderText);
+        Assert.Equal("", report.Hits.Single(h => h.Id == "inner").SentBy);
+        Assert.Contains("Анна Белова <anna@x.ru>", MailReportWriter.Csv(report));
     }
 
     [Fact]
