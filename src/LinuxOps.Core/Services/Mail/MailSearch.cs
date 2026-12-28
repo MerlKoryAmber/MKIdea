@@ -323,7 +323,8 @@ public static partial class MailSearch
         }
     }
 
-    private static string PathOf(XElement e) => (e.Descendants(T + "Value").FirstOrDefault()?.Value ?? "").Replace('\\', '/').Trim('/');
+    /// <summary>Разделитель бывает «\» (список папок) и U+FFFE кодом &amp;#xFFFE; (одна папка): оба — в «/», иначе пути одной папки не совпадут.</summary>
+    private static string PathOf(XElement e) => (e.Descendants(T + "Value").FirstOrDefault()?.Value ?? "").Replace('\\', '/').Replace('\uFFFE', '/').Trim('/');
 
     private static MailHit Hit(XElement e, string mailbox, Folder folder)
     {

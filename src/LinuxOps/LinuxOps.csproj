@@ -11,10 +11,10 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <!-- Common Controls 6 для окон встроенного RDP-клиента (см. app.manifest). -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.3.79</Version>
-    <AssemblyVersion>0.3.79.0</AssemblyVersion>
-    <FileVersion>0.3.79.0</FileVersion>
-    <InformationalVersion>0.3.79</InformationalVersion>
+    <Version>0.3.80</Version>
+    <AssemblyVersion>0.3.80.0</AssemblyVersion>
+    <FileVersion>0.3.80.0</FileVersion>
+    <InformationalVersion>0.3.80</InformationalVersion>
     <Company>Merl</Company>
     <Product>LinuxOps</Product>
     <AssemblyTitle>LinuxOps</AssemblyTitle>

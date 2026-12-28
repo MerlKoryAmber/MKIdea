@@ -14,7 +14,7 @@ public class MailPairSearchTests
     private static readonly MailBox Anna = new("anna@x.ru", "Анна Белова"), Boris = new("boris@x.ru", "Борис Котов"),
         Ivanov = new("ivanov@ext.ru", "Иванов Иван"), Petrov = new("petrov@corp.com", "Petrov, Petr"), Other = new("zed@mail.ru", "Зед");
 
-    private sealed record Letter(string Id, string Mailbox, MailBox From, MailBox[] To, MailBox[] Cc, bool Sent = false, MailBox? By = null);
+    private sealed record Letter(string Id, string Mailbox, MailBox From, MailBox[] To, MailBox[] Cc, bool Sent = false, MailBox? By = null, string Folder = "");
     private static readonly MailBox AnnaInner = new("/o=X/ou=Y/cn=Recipients/cn=anna", "Анна Белова"), Sales = new("sales@x.ru", "Отдел продаж");
 
     private static readonly Letter[] Mail =
@@ -33,10 +33,14 @@ public class MailPairSearchTests
         new("b-in", "boris@x.ru", Petrov, [Boris], []),
         new("fw", "anna@x.ru", Other, [new("orlov@y.ru", "Орлов")], [], false, Anna),        // переслала приглашение: в «От» организатор
         new("fw-no", "anna@x.ru", Other, [new("orlov@y.ru", "Орлов")], [], false, Other),
-        new("inner", "anna@x.ru", Anna, [new("orlov@y.ru", "Орлов")], [], false, AnnaInner)  // тот же человек, внутренний адрес
+        new("inner", "anna@x.ru", Anna, [new("orlov@y.ru", "Орлов")], [], false, AnnaInner),  // тот же человек, внутренний адрес
+        new("sub-sales", "anna@x.ru", Sales, [new("kuzin@z.ru", "Кузин")], [], Folder: "SUB"),      // подпапка «Отправленных», от имени отдела
+        new("arc-sales", "anna@x.ru", Sales, [new("kuzin@z.ru", "Кузин")], [], Folder: "ARC"),      // «Отправленные» в архиве
+        new("near-sales", "anna@x.ru", new("robot@q.ru", "Робот"), [new("kuzin@z.ru", "Кузин")], [], Folder: "NEAR")     // папка с похожим именем — не «Отправленные»
     ];
 
-    private static async Task<(MailReport Report, List<string> Asked)> Search(string second, params string[] boxes)
+    private static async Task<(MailReport Report, List<string> Asked)> Search(string second, params string[] boxes) => await Search(second, false, boxes);
+    private static async Task<(MailReport Report, List<string> Asked)> Search(string second, bool archive, string[] boxes)
     {
         var asked = new ConcurrentBag<string>();
         await using var app = WebApplication.CreateBuilder().Build();
@@ -48,11 +52,11 @@ public class MailPairSearchTests
             asked.Add(box);
             var op = body.Root!.Element(S + "Body")!.Elements().Single();
             ctx.Response.ContentType = "text/xml; charset=utf-8";
-            await ctx.Response.WriteAsync(new XElement(S + "Envelope", new XElement(S + "Body", Answer(op, box))).ToString());
+            await ctx.Response.WriteAsync(new XElement(S + "Envelope", new XElement(S + "Body", Answer(op, box))).ToString().Replace("{FFFE}", "&#xFFFE;"));
         });
         await app.StartAsync();
         var server = new MailServer(app.Urls.First() + "/EWS/Exchange.asmx", "D\\svc", "p", false, "");
-        var q = new MailQuery { With = string.Join("; ", MailPair.Parse(second)) };
+        var q = new MailQuery { With = string.Join("; ", MailPair.Parse(second)), Archive = archive };
         var first = MailDirectory.Parse(string.Join(';', boxes));
         var pair = await MailPair.Resolve(server, first, MailPair.Parse(q.With), false, null, default);
         return (await MailSearch.Run(server, "", first, q, null, null, default, pair), asked.Distinct().Order().ToList());
@@ -63,14 +67,19 @@ public class MailPairSearchTests
         XElement Reply(string name, params object[] content) => new(M + (name + "Response"), new XElement(M + "ResponseMessages", content));
         XElement Ok(string name, params object[] content) => new(M + (name + "ResponseMessage"), new XAttribute("ResponseClass", "Success"), new XElement(M + "ResponseCode", "NoError"), content);
         XElement Person(MailBox m) => new(T + "Mailbox", new XElement(T + "Name", m.Name), new XElement(T + "EmailAddress", m.Address));
+        // путь папки: в списке папок Exchange пишет «\», а по одной папке — символ U+FFFE кодом &#xFFFE; (так на живом сервере)
+        XElement Path(string p) => new(T + "ExtendedProperty", new XElement(T + "Value", p));
+        XElement Dir(string id, string path) => new(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", id)), new XElement(T + "FolderClass", "IPF.Notes.Migrated"),
+            new XElement(T + "DisplayName", path.Split('\\')[^1]), new XElement(T + "TotalCount", 3), Path(path));
         switch (op.Name.LocalName)
         {
             case "FindFolder":
                 return Reply("FindFolder", Ok("FindFolder", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Folders",
-                    new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT")), new XElement(T + "FolderClass", "IPF.Notes.Migrated"), new XElement(T + "DisplayName", "Отправленные"), new XElement(T + "TotalCount", 3))))));
+                    op.Descendants(T + "DistinguishedFolderId").Any(f => (string?)f.Attribute("Id") == "archivemsgfolderroot") ? [Dir("ARC", @"\Отправленные")]
+                        : new[] { Dir("SENT", @"\Отправленные"), Dir("SUB", @"\Отправленные\2009"), Dir("NEAR", @"\Отправленные старые") }))));
             case "GetFolder":
                 Assert.Equal("sentitems", op.Descendants(T + "DistinguishedFolderId").Single().Attribute("Id")!.Value);
-                return Reply("GetFolder", Ok("GetFolder", new XElement(M + "Folders", new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT"))))));
+                return Reply("GetFolder", Ok("GetFolder", new XElement(M + "Folders", new XElement(T + "Folder", new XElement(T + "FolderId", new XAttribute("Id", "SENT")), Path("{FFFE}Отправленные")))));
             case "FindItem":
                 var checks = op.Descendants(T + "Contains").ToList();
                 var ids = op.Element(M + "ParentFolderIds")!.Elements().Select(f => (string?)f.Attribute("Id")).ToList();
@@ -79,8 +88,8 @@ public class MailPairSearchTests
                 bool Sender(MailBox f) => checks.Count == 0 || checks.Any(c => c.Descendants(T + "Constant").Single().Attribute("Value")!.Value is var v && ((string)c.Attribute("ContainmentMode")! == "FullString"
                     ? f.Address.Equals(v, StringComparison.OrdinalIgnoreCase)
                     : f.Address.Contains(v, StringComparison.OrdinalIgnoreCase) || f.Name.Contains(v, StringComparison.OrdinalIgnoreCase)));
-                return Reply("FindItem", ids.Select(id => id == "SENT").Select(sent => (object)Ok("FindItem", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Items",
-                    Mail.Where(l => l.Mailbox == box && l.Sent == sent && Sender(l.From)).Select(l => new XElement(T + "Message", new XElement(T + "ItemId", new XAttribute("Id", l.Id)),
+                return Reply("FindItem", ids.Select(id => id switch { "SENT" or "SUB" or "ARC" or "NEAR" => id, "archivemsgfolderroot" => "нет писем", _ => "" }).Select(at => (object)Ok("FindItem", new XElement(M + "RootFolder", new XAttribute("IncludesLastItemInRange", "true"), new XElement(T + "Items",
+                    Mail.Where(l => l.Mailbox == box && (l.Sent ? "SENT" : l.Folder) == at && Sender(l.From)).Select(l => new XElement(T + "Message", new XElement(T + "ItemId", new XAttribute("Id", l.Id)),
                         new XElement(T + "Subject", l.Id), new XElement(T + "DateTimeReceived", "2026-12-01T10:00:00Z"), new XElement(T + "From", Person(l.From)))))))).ToArray());
             case "GetItem":
                 return Reply("GetItem", op.Descendants(T + "ItemId").Select(e => Mail.Single(l => l.Id == (string)e.Attribute("Id")!)).Select(l => (object)Ok("GetItem", new XElement(M + "Items",
@@ -110,6 +119,13 @@ public class MailPairSearchTests
         // без контроллера домена — оговорка, но ящик проверен полностью
         Assert.StartsWith("контроллер домена не задан", report.ProblemsText);
         Assert.True(Assert.Single(report.Boxes).Complete);
+    }
+
+    [Fact]
+    public async Task Search_TreatsSentSubfoldersAndArchiveAsSent()
+    {
+        var (report, _) = await Search("kuzin@z.ru", true, ["anna@x.ru"]);
+        Assert.Equal("arc-sales 1 → 2, sub-sales 1 → 2", Text(report));
     }
 
     [Fact]
