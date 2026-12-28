@@ -104,7 +104,7 @@
                 <thead><tr>
                     <th style="width:34px"><input type="checkbox" aria-label="Отметить все найденные" title="Все найденные, на всех страницах" checked="@AllMarked" @onchange="e => MarkAll((bool)e.Value!)" disabled="@(Busy || Hits.Count == 0)" /></th>
                     <th style="width:118px">Получено</th>
-                    @if (IsPair) { <th style="width:92px" title="1 — «Где искать», 2 — второй список, ? — старое письмо, отправитель записан без почтового адреса и не распознан">Направление</th> }
+                    @if (IsPair) { <th style="width:92px" title="1 — «Где искать», 2 — второй список, ? — отправитель точно не определён: старое письмо без почтового адреса или удалённое">Направление</th> }
                     <th style="width:@(ShowsFound ? 12 : 14)%">Ящик</th><th style="width:@(ShowsFound ? 12 : 15)%">Отправитель</th><th style="width:@(ShowsFound ? 12 : 15)%">Получатель</th><th>Тема</th>
                     @if (ShowsFound) { <th style="width:12%" title="Какое из искомых слов нашлось и где">Найдено</th> }
                     <th style="width:@(ShowsFound ? 7 : 10)%">Папка</th><th style="width:70px">Размер</th><th style="width:72px">Влож.</th>
