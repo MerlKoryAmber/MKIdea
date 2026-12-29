@@ -118,9 +118,11 @@ public partial class MailViewModel
             for (var i = 0; i < rows.Count; i++) if (list[i].Error.Length == 0) rows[i].State = "в PST";
             var bad = list.Where(r => r.Error.Length > 0).ToList();
             var ok = list.Count - bad.Count;
-            Log("Mail: письма в PST", bad.Count == 0 ? "OK" : "WARN", $"Записано писем: {ok} из {list.Count}", $"Файл: {dlg.FileName}\nУчётка: {_server.Account}\n{Lines(list)}", "export");
+            var files = list.FirstOrDefault(r => r.Error.Length == 0)?.File ?? "";
+            var split = files.Contains(", ") ? $"\n\nВ один файл PST всё не поместилось, файлов несколько: {files}. Открывать нужно каждый." : "";
+            Log("Mail: письма в PST", bad.Count == 0 ? "OK" : "WARN", $"Записано писем: {ok} из {list.Count}", $"Файл: {dlg.FileName}{split.Replace("\n\n", "\n")}\nУчётка: {_server.Account}\n{Lines(list)}", "export");
             if (ok == 0) { AppDialog.Info(OwnerWin(), $"Файл не создан: ни одно письмо не записано.{Errors(bad)}", "Mail"); return; }
-            if (AppDialog.Confirm(OwnerWin(), $"Записано писем: {ok} из {list.Count}\n{dlg.FileName}{Errors(bad)}\n\nВ Outlook: «Файл» → «Открыть и экспортировать» → «Открыть файл данных Outlook».\n\nПоказать файл в папке?", "Mail"))
+            if (AppDialog.Confirm(OwnerWin(), $"Записано писем: {ok} из {list.Count}\n{dlg.FileName}{split}{Errors(bad)}\n\nВ Outlook: «Файл» → «Открыть и экспортировать» → «Открыть файл данных Outlook».\n\nПоказать файл в папке?", "Mail"))
                 System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{dlg.FileName}\"");
         });
     }

@@ -8,7 +8,7 @@ using PstBuilder.Messaging;
 namespace LinuxOps.Services;
 
 /// <summary>
-/// Найденные письма — в один файл PST на этом компьютере. Outlook и права на сервере не нужны: письма читаются из Exchange как есть, файл пишет PstBuilder.
+/// Найденные письма — в файл PST на этом компьютере; больше ~3,4 ГБ PstBuilder сам делит на несколько: имя.pst, имя-002.pst… Outlook и права на сервере не нужны: письма читаются из Exchange как есть, файл пишет PstBuilder.
 /// Внутри — папка на ящик, в ней папки ящика.
 /// </summary>
 public static class MailPstFile
@@ -19,17 +19,22 @@ public static class MailPstFile
 
     private const string NotRun = "не выполнялось: остановлено";
 
-    /// <summary>Остановка не портит файл: в нём остаётся то, что успели записать, остальные письма — с пометкой.</summary>
-    public static async Task<List<MailActionResult>> Save(IReadOnlyList<MailHit> hits, string path, Func<MailHit, CancellationToken, Task<byte[]>> read, Action<string>? progress, CancellationToken ct)
+    /// <summary>Остановка не портит файл: в нём остаётся то, что успели записать, остальные письма — с пометкой. File в итоге — имена всех записанных файлов. maxBytes — предел одного файла, 0 — предел PstBuilder.</summary>
+    public static async Task<List<MailActionResult>> Save(IReadOnlyList<MailHit> hits, string path, Func<MailHit, CancellationToken, Task<byte[]>> read, Action<string>? progress, CancellationToken ct, long maxBytes = 0)
     {
         var results = new MailActionResult?[hits.Count];
-        var part = path + ".part"; // оборванная запись не должна выглядеть готовым файлом
+        var target = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        if (!Directory.Exists(target)) throw new DirectoryNotFoundException("Нет папки " + target);
+        // пишем в свою временную папку: оборванная запись не выглядит готовым файлом, а чужие файлы рядом не затираются
+        var title = Path.GetFileNameWithoutExtension(path);
+        var temp = Directory.CreateDirectory(Path.Combine(target, $"{title}-{Guid.NewGuid().ToString("N")[..8]}.part")).FullName;
+        var draft = Path.Combine(temp, title + ".pst");
+        var (files, keep) = (new List<string>(), false);
         var done = 0;
         long bytes = 0;
-        File.Delete(part);
         try
         {
-            using (var pst = PstExportSession.Create(part, Path.GetFileNameWithoutExtension(path), Queue))
+            using (var pst = maxBytes > 0 ? PstExportSession.CreateSplit(draft, maxBytes, title, Queue) : PstExportSession.Create(draft, title, Queue))
             {
                 try
                 {
@@ -48,7 +53,7 @@ public static class MailPstFile
                         if (item is not null)
                         {
                             await pst.AddMessageAsync(FolderOf(hits[i]), item, "IPF.Note", CancellationToken.None);
-                            results[i] = new(hits[i], "", Path.GetFileName(path));
+                            results[i] = new(hits[i], "");
                         }
                         progress?.Invoke($"записано {Interlocked.Increment(ref done)} из {hits.Count}, {Interlocked.Read(ref bytes) / 1048576.0:0.#} МБ");
                     });
@@ -57,13 +62,32 @@ public static class MailPstFile
                 if (results.Any(r => r is { Error.Length: 0 }))
                 {
                     progress?.Invoke("завершаю файл…");
-                    await pst.CompleteAsync(CancellationToken.None);
+                    files.AddRange((await pst.CompleteAsync(CancellationToken.None)).Parts.Select(p => Path.GetFileName(p.Name)));
                 }
             }
-            if (results.Any(r => r is { Error.Length: 0 })) File.Move(part, path, overwrite: true);
+            try { for (var i = 0; i < files.Count; i++) files[i] = Place(Path.Combine(temp, files[i]), path, i); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                keep = true; // файлы уже готовы — не выбрасывать же их из-за занятого имени
+                throw new IOException($"{ex.Message} Готовые файлы остались в папке {temp}", ex);
+            }
         }
-        finally { try { File.Delete(part); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
-        return results.Select((r, i) => r ?? new(hits[i], NotRun)).ToList();
+        finally { try { if (!keep) Directory.Delete(temp, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
+        var names = string.Join(", ", files);
+        return results.Select((r, i) => r is null ? new(hits[i], NotRun) : r.Error.Length == 0 ? r with { File = names } : r).ToList();
+    }
+
+    /// <summary>Готовый файл — на место. Замену первого пользователь подтвердил в окне сохранения, остальные чужого не затирают: берётся свободный номер.</summary>
+    private static string Place(string from, string path, int index)
+    {
+        if (index == 0) { File.Move(from, path, overwrite: true); return Path.GetFileName(path); }
+        for (var n = index + 1; ; n++)
+        {
+            var to = Path.Combine(Path.GetDirectoryName(path)!, $"{Path.GetFileNameWithoutExtension(path)}-{n:D3}{Path.GetExtension(path)}");
+            if (File.Exists(to)) continue;
+            File.Move(from, to);
+            return Path.GetFileName(to);
+        }
     }
 
     internal static string FolderOf(MailHit h) => string.Join('/', new[] { h.Mailbox, h.Store == MailSearch.StoreMail ? "" : h.Store, h.Folder.Trim('/') }.Where(s => s.Length > 0));

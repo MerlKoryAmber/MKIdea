@@ -148,6 +148,42 @@ public class MailPstFileTests
         await Assert.ThrowsAnyAsync<IOException>(() => MailPstFile.Save(hits, Path.Combine(_dir, "нет", "x.pst"), (_, _) => Task.FromResult(good), null, default));
     }
 
+    [Fact]
+    public async Task BigExport_SplitsIntoReadablePstFiles_AndKeepsForeignFiles()
+    {
+        var hits = Enumerable.Range(0, 30).Select(_ => Hit()).ToList();
+        var bytes = new byte[400_000];
+        new Random(1).NextBytes(bytes);
+        var eml = Eml((m, b) => { m.Subject = "Большое"; b.TextBody = "ок"; b.Attachments.Add("a.bin", bytes); });
+        var path = Path.Combine(_dir, "big.pst");
+        // остаток прошлой выгрузки (в нём письма) и чужой файл с именем второй части
+        string[] foreign = [Path.Combine(_dir, "big.pst-002.part"), Path.Combine(_dir, "big-002.pst")];
+        foreach (var f in foreign) File.WriteAllText(f, "чужое");
+
+        var list = await MailPstFile.Save(hits, path, (_, _) => Task.FromResult(eml), null, default, 4_000_000);
+        Assert.All(list, r => Assert.Equal("", r.Error));
+        var files = list[0].File.Split(", ");
+        Assert.True(files.Length > 2, list[0].File);
+        Assert.Equal(["big.pst", "big-003.pst"], files.Take(2));
+        Assert.All(foreign, f => Assert.Equal("чужое", File.ReadAllText(f)));
+        Assert.Equal(files.Concat(foreign.Select(f => Path.GetFileName(f)!)).Order(), Directory.GetFileSystemEntries(_dir).Select(f => Path.GetFileName(f)!).Order());
+        var count = 0;
+        void Walk(XstReader.XstFolder f) { count += f.Messages.Count(m => m.Subject == "Большое" && Bytes(m.Attachments.Single()).AsSpan().SequenceEqual(bytes)); foreach (var x in f.Folders) Walk(x); }
+        foreach (var f in files) Walk(new XstReader.XstFile(Path.Combine(_dir, f)).RootFolder);
+        Assert.Equal(hits.Count, count);
+    }
+
+    [Fact]
+    public async Task TargetBusy_FinishedFileIsKept()
+    {
+        var path = Path.Combine(_dir, "busy.pst");
+        using var busy = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        var ex = await Assert.ThrowsAsync<IOException>(() => MailPstFile.Save([Hit()], path, (_, _) => Task.FromResult(Eml((_, b) => b.TextBody = "ок")), null, default));
+        var folder = Assert.Single(Directory.GetDirectories(_dir));
+        Assert.Contains(folder, ex.Message);
+        Assert.True(new FileInfo(Path.Combine(folder, "busy.pst")).Length > 0);
+    }
+
     [Theory]
     [InlineData("/", MailSearch.StoreMail, "a@corp.ru")]
     [InlineData("Входящие/Счета", MailSearch.StoreMail, "a@corp.ru/Входящие/Счета")]
